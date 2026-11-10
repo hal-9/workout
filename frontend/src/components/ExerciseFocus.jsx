@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { durationUnitLabel, formatDuration, fromInputValue, toInputValue } from 'shared/duration';
 import { parseTargetReps } from '../lib/exerciseCompare.js';
 import { sideLabel } from '../lib/setRows.js';
+import { activeIndex as activeRowIndex, bigField, effectiveRow, isExerciseDone } from '../lib/workoutRows.js';
 import {
   REST_DEFAULT_SECONDS,
   extendRestTimer,
@@ -333,9 +334,8 @@ export default function ExerciseFocus({
   const isWeighted = exercise.type === 'wt';
   const isBanded = isBandAssisted(exercise);
 
-  const firstOpenIndex = rows.findIndex((r) => !r.logged);
-  const activeIndex = firstOpenIndex === -1 ? rows.length - 1 : firstOpenIndex;
-  const allLogged = firstOpenIndex === -1 && rows.length > 0;
+  const activeIndex = activeRowIndex(rows);
+  const allLogged = isExerciseDone(rows);
   // Angezeigter Satz: ausgewählter erledigter Satz, sonst der aktuelle offene.
   const viewIndex = selectedIndex != null && selectedIndex < rows.length ? selectedIndex : activeIndex;
   const viewRow = rows[viewIndex];
@@ -403,16 +403,9 @@ export default function ExerciseFocus({
 
   const targetParsed = parseTargetReps(exercise.target_reps);
 
-  function bigValueFor(row) {
-    if (isDurationType) {
-      return row.duration !== '' && row.duration != null ? row.duration : toInputValue(exercise.target_seconds, exercise.type);
-    }
-    return row.reps !== '' && row.reps != null ? row.reps : targetParsed?.min ?? '';
-  }
-
-  function kgValueFor(row) {
-    return row.weight_kg !== '' && row.weight_kg != null ? row.weight_kg : exercise.default_weight_kg ?? '';
-  }
+  // Leere Sätze zeigen den Plan-Zielwert — dieselbe Regel, nach der gespeichert wird.
+  const bigValueFor = (row) => effectiveRow(exercise, row)[bigField(exercise)];
+  const kgValueFor = (row) => effectiveRow(exercise, row).weight_kg ?? '';
 
   const bigValue = bigValueFor(viewRow);
   const bandCount = Number(viewRow.band_count) || 0;

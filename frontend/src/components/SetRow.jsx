@@ -1,7 +1,6 @@
 import { sideLabel } from '../lib/setRows.js';
 import { SET_TYPE_LABELS } from 'shared/setTypes';
-import { DEFAULT_BAND_KG, isBandAssisted } from 'shared/bandAssist';
-import { durationUnitLabel, fromInputValue, toInputValue } from 'shared/duration';
+import { durationUnitLabel, toInputValue } from 'shared/duration';
 
 const inputStyle = {
   width: 72,
@@ -153,23 +152,4 @@ export default function SetRow({
       )}
     </div>
   );
-}
-
-export function buildSetPayload(exercise, row) {
-  return {
-    exercise_id: exercise.id,
-    set_number: row.set_number,
-    reps: exercise.type === 'bw' || exercise.type === 'wt' ? Number(row.reps) || null : null,
-    weight_kg: exercise.type === 'wt' ? Number(row.weight_kg) || null : null,
-    duration_s:
-      exercise.type === 'time' || exercise.type === 'cardio'
-        ? fromInputValue(row.duration, exercise.type)
-        : null,
-    set_type: row.set_type ?? 'working',
-    superset_group: row.superset_group ?? null,
-    ...(isBandAssisted(exercise) && {
-      band_count: Number(row.band_count) || 0,
-      band_kg: Number(row.band_kg) || DEFAULT_BAND_KG,
-    }),
-  };
 }

@@ -12,7 +12,7 @@ import {
   syncQueue,
 } from '../offlineQueue.js';
 import { parseUtc, mondayStart } from '../lib/dates.js';
-import { compareExercise, parseTargetReps } from '../lib/exerciseCompare.js';
+import { compareExercise } from '../lib/exerciseCompare.js';
 import { isCooldownExercise, splitPhases } from '../lib/cooldown.js';
 import { bestsByExerciseId } from '../lib/records.js';
 import { summarizeSession } from '../lib/completion.js';
@@ -20,17 +20,27 @@ import { deloadMessage } from '../lib/progressionView.js';
 import WorkoutCompleteOverlay from '../components/WorkoutCompleteOverlay.jsx';
 import ExerciseDetailSheet from '../components/ExerciseDetailSheet.jsx';
 import MuscleModal from '../components/MuscleModal.jsx';
-import { formatDuration, toInputValue } from 'shared/duration';
+import { formatDuration } from 'shared/duration';
 import { WEEKDAYS, WEEKDAY_LABELS, projectWeek, weekProgress, todayWeekday } from '../lib/schedule.js';
-import { applyBigNumber, plannedSetCount } from '../lib/setRows.js';
 import { estimateWorkoutSeconds, formatEstimate } from '../lib/workoutEstimate.js';
 import { cacheGet, cacheSet, isOfflineError } from '../lib/offlineCache.js';
 import { clearResumeState, loadResumeState, saveResumeState } from '../lib/workoutResume.js';
 import { applyWeekOrder, clearWeekOrder, hasWeekOrder, swapWorkout } from '../lib/weekOrder.js';
-import { lightenExercise, lightWeight } from '../lib/lightMode.js';
-import { stepForExercise } from '../lib/equipment.js';
-import { buildSetPayload } from '../components/SetRow.jsx';
-import { DEFAULT_BAND_KG, bodyweightAt, isBandAssisted } from 'shared/bandAssist';
+import { lightenExercise } from '../lib/lightMode.js';
+import {
+  activeIndex,
+  addRow,
+  buildRows,
+  editRow,
+  isExerciseDone,
+  missingTargets,
+  rebuildOpenRows,
+  removeOpenRow,
+  rowPayload,
+  setLogged,
+  workoutProgress,
+} from '../lib/workoutRows.js';
+import { bodyweightAt, isBandAssisted } from 'shared/bandAssist';
 import ExerciseListCard, { buildCardSubline } from '../components/ExerciseListCard.jsx';
 import ExerciseFocus from '../components/ExerciseFocus.jsx';
 import ExerciseSwapSheet from '../components/ExerciseSwapSheet.jsx';
@@ -61,45 +71,6 @@ import { timerPushWanted } from '../lib/push.js';
 // übernommenem Plan-Schritt), ältere Server liefern nur `prefill`.
 function targetSetsFor(historyRes, exerciseId) {
   return historyRes?.targets?.[exerciseId] ?? historyRes?.prefill?.[exerciseId];
-}
-
-function buildInitialSets(exercise, prefillSets, resumedSets, light = false) {
-  const source = resumedSets?.length ? resumedSets : prefillSets;
-  // Leichte Version: −1 Satz, −10 % Gewicht — Prefill-Länge zählt dann nicht mehr,
-  // sonst würde der gestrichene Satz über die Historie wieder auftauchen.
-  const applyLight = light && !isCooldownExercise(exercise);
-  const baseWeight = exercise.default_weight_kg ?? '';
-  const defaultWeight =
-    applyLight && exercise.type === 'wt' && baseWeight !== '' ? lightWeight(baseWeight, stepForExercise(exercise)) : baseWeight;
-  const plannedSets = plannedSetCount(
-    applyLight ? { ...exercise, sets: Math.max(1, (exercise.sets ?? 1) - 1) } : exercise
-  );
-  const rows = [];
-  const count = Math.max(plannedSets, (applyLight ? resumedSets?.length : source?.length) || 0);
-  for (let i = 1; i <= count; i++) {
-    const fromSource = source?.find((s) => s.set_number === i);
-    const isResumed = resumedSets?.some((s) => s.set_number === i);
-    let weight = fromSource?.weight_kg ?? defaultWeight;
-    if (applyLight && !isResumed && exercise.type === 'wt' && fromSource?.weight_kg != null) {
-      weight = lightWeight(fromSource.weight_kg, stepForExercise(exercise));
-    }
-    rows.push({
-      set_number: i,
-      reps: fromSource?.reps ?? '',
-      weight_kg: weight,
-      duration: toInputValue(
-        fromSource?.duration_s ?? (isCooldownExercise(exercise) ? exercise.target_seconds : null),
-        exercise.type
-      ),
-      set_type: fromSource?.set_type ?? 'working',
-      superset_group: fromSource?.superset_group ?? null,
-      // Bänder: letzter Stand aus der Historie, sonst 0 — das Ziel ist ohne.
-      band_count: fromSource?.band_count ?? '',
-      band_kg: fromSource?.band_kg ?? '',
-      logged: Boolean(isResumed),
-    });
-  }
-  return rows;
 }
 
 const RPE_VALUES = [6, 7, 8, 9, 10];
@@ -335,7 +306,7 @@ export default function Heute() {
       const day = applyReplacements(plan.days.find((d) => d.key === dayKey), replacedList);
       const initial = {};
       for (const ex of day.exercises) {
-        initial[ex.id] = buildInitialSets(ex, targetSetsFor(historyRes, ex.id), resumedByExercise[ex.id], light);
+        initial[ex.id] = buildRows(ex, targetSetsFor(historyRes, ex.id), resumedByExercise[ex.id], light);
       }
       setSetsByExercise(initial);
       setReplaced(replacedList);
@@ -419,25 +390,10 @@ export default function Heute() {
       plan?.days?.flatMap((d) => d.exercises ?? []).find((e) => e.id === focusExerciseId);
     if (!exercise) return;
     if (lightMode) exercise = lightenExercise(exercise);
-    const idx = rows.findIndex((r) => !r.logged);
-    const targetIndex = idx === -1 ? rows.length - 1 : idx;
+    const targetIndex = activeIndex(rows);
     const row = rows[targetIndex];
     if (!row) return;
-
-    const isDurationType = exercise.type === 'time' || exercise.type === 'cardio';
-    const updates = {};
-    if (isDurationType) {
-      if (row.duration === '' || row.duration == null) {
-        const fallback = toInputValue(exercise.target_seconds, exercise.type);
-        if (fallback !== '') updates.duration = fallback;
-      }
-    } else if (row.reps === '' || row.reps == null) {
-      const parsed = parseTargetReps(exercise.target_reps);
-      if (parsed?.min != null) updates.reps = String(parsed.min);
-    }
-    if (exercise.type === 'wt' && (row.weight_kg === '' || row.weight_kg == null) && exercise.default_weight_kg != null) {
-      updates.weight_kg = exercise.default_weight_kg;
-    }
+    const updates = missingTargets(exercise, row);
 
     if (Object.keys(updates).length) {
       setSetsByExercise((prev) => ({
@@ -464,7 +420,7 @@ export default function Heute() {
     }
 
     if (nextLogged) {
-      const payload = buildSetPayload(exercise, row);
+      const payload = rowPayload(exercise, row);
 
       try {
         await api.post(`/sessions/${sid}/sets`, payload);
@@ -489,7 +445,7 @@ export default function Heute() {
 
     setSetsByExercise((prev) => ({
       ...prev,
-      [exercise.id]: prev[exercise.id].map((s, i) => (i === index ? { ...s, logged: nextLogged } : s)),
+      [exercise.id]: setLogged(prev[exercise.id], index, nextLogged),
     }));
 
     if (nextLogged) {
@@ -533,7 +489,7 @@ export default function Heute() {
     const dayPlan = plan?.days?.find((d) => d.key === dayKey);
     setSetsByExercise(
       Object.fromEntries(
-        (dayPlan?.exercises ?? []).map((ex) => [ex.id, buildInitialSets(ex, targetSetsFor(historyRes, ex.id), null, false)])
+        (dayPlan?.exercises ?? []).map((ex) => [ex.id, buildRows(ex, targetSetsFor(historyRes, ex.id), null, false)])
       )
     );
     queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
@@ -548,7 +504,7 @@ export default function Heute() {
       delete persistTimersRef.current[key];
       const row = setsRef.current[exercise.id]?.[index];
       if (!row?.logged || !sessionId) return;
-      const payload = buildSetPayload(exercise, row);
+      const payload = rowPayload(exercise, row);
       try {
         await api.post(`/sessions/${sessionId}/sets`, payload);
         await cancelQueuedSet(sessionId, { exercise_id: exercise.id, set_number: row.set_number });
@@ -569,56 +525,11 @@ export default function Heute() {
     return Promise.all(pending.map(({ run }) => run()));
   }
 
-  // `resolve` bekommt den aktuellen Wert aus dem State-Update selbst, damit
-  // schnelle Stepper-Taps nicht auf einem veralteten Render-Wert rechnen.
-  function updateWeight(exercise, index, resolve) {
-    setSetsByExercise((prev) => {
-      const current = Number(prev[exercise.id]?.[index]?.weight_kg) || 0;
-      const next = Math.max(0, Math.round(resolve(current) * 10) / 10);
-      return {
-        ...prev,
-        [exercise.id]: prev[exercise.id].map((s, i) => (i === index ? { ...s, weight_kg: next } : s)),
-      };
-    });
+  // Wert eines Satzes ändern. Gerechnet wird im State-Update selbst, damit
+  // schnelle Trommel-Schritte nicht auf einem veralteten Render-Wert landen.
+  function editSet(exercise, index, field, change) {
+    setSetsByExercise((prev) => ({ ...prev, [exercise.id]: editRow(exercise, prev[exercise.id], index, field, change) }));
     if (setsByExercise[exercise.id]?.[index]?.logged) schedulePersist(exercise, index);
-  }
-
-  function writeWeight(exercise, index, value) {
-    updateWeight(exercise, index, () => Number(value) || 0);
-  }
-
-  function adjustWeight(exercise, index, delta) {
-    updateWeight(exercise, index, (current) => current + delta);
-  }
-
-  function updateBigNumber(exercise, index, resolve) {
-    setSetsByExercise((prev) => {
-      const isDuration = exercise.type === 'time' || exercise.type === 'cardio';
-      const field = isDuration ? 'duration' : 'reps';
-      // Leere Sätze zeigen den Plan-Zielwert — der zählt beim Vergleich mit.
-      const fallback = isDuration
-        ? toInputValue(exercise.target_seconds, exercise.type)
-        : parseTargetReps(exercise.target_reps)?.min ?? '';
-      return { ...prev, [exercise.id]: applyBigNumber(prev[exercise.id], index, field, resolve, fallback) };
-    });
-    if (setsByExercise[exercise.id]?.[index]?.logged) schedulePersist(exercise, index);
-  }
-
-  // Bänder wie die große Zahl: Änderung gilt auch für folgende offene Sätze.
-  function updateBand(exercise, index, field, resolve) {
-    setSetsByExercise((prev) => ({
-      ...prev,
-      [exercise.id]: applyBigNumber(prev[exercise.id], index, field, resolve, field === 'band_kg' ? DEFAULT_BAND_KG : 0),
-    }));
-    if (setsByExercise[exercise.id]?.[index]?.logged) schedulePersist(exercise, index);
-  }
-
-  function writeBigNumber(exercise, index, value) {
-    updateBigNumber(exercise, index, () => Number(value) || 0);
-  }
-
-  function adjustBigNumber(exercise, index, delta) {
-    updateBigNumber(exercise, index, (current) => current + delta);
   }
 
   // Übungs-Tausch (nur diese Session). Der Ersatz übernimmt die Satzzahl des
@@ -648,7 +559,7 @@ export default function Heute() {
     } catch {
       /* ohne Prefill weiter */
     }
-    setSetsByExercise((prev) => ({ ...prev, [replacement.id]: buildInitialSets(replacement, prefill, null, lightMode) }));
+    setSetsByExercise((prev) => ({ ...prev, [replacement.id]: buildRows(replacement, prefill, null, lightMode) }));
     setReplaced(next);
     setSwapTarget(null);
     if (focusExerciseId === current.id) setFocusExerciseId(replacement.id);
@@ -665,7 +576,7 @@ export default function Heute() {
       setSetsByExercise((prev) =>
         prev[original.id]
           ? prev
-          : { ...prev, [original.id]: buildInitialSets(original, targetSetsFor(historyRes, original.id), null, lightMode) }
+          : { ...prev, [original.id]: buildRows(original, targetSetsFor(historyRes, original.id), null, lightMode) }
       );
     }
     setReplaced(next);
@@ -675,9 +586,7 @@ export default function Heute() {
   }
 
   function currentSetIndexFor(exerciseId) {
-    const rows = setsByExercise[exerciseId] ?? [];
-    const idx = rows.findIndex((r) => !r.logged);
-    return idx === -1 ? rows.length - 1 : idx;
+    return activeIndex(setsByExercise[exerciseId] ?? []);
   }
 
   async function handleLogFocusSet(exercise) {
@@ -740,12 +649,7 @@ export default function Heute() {
     setSetsByExercise((prev) => {
       const out = {};
       for (const ex of dayPlan?.exercises ?? []) {
-        const fresh = buildInitialSets(ex, targetSetsFor(historyRes, ex.id), null, next);
-        const byNumber = new Map(fresh.map((r) => [r.set_number, r]));
-        for (const r of prev[ex.id] ?? []) {
-          if (r.logged) byNumber.set(r.set_number, r);
-        }
-        out[ex.id] = [...byNumber.values()].sort((a, b) => a.set_number - b.set_number);
+        out[ex.id] = rebuildOpenRows(ex, targetSetsFor(historyRes, ex.id), prev[ex.id], next);
       }
       return out;
     });
@@ -807,38 +711,12 @@ export default function Heute() {
   }
 
   function addExtraSet(exercise) {
-    setSetsByExercise((prev) => {
-      const rows = prev[exercise.id];
-      const nextNumber = rows.length + 1;
-      return {
-        ...prev,
-        [exercise.id]: [
-          ...rows,
-          {
-            set_number: nextNumber,
-            reps: '',
-            weight_kg: exercise.default_weight_kg ?? '',
-            duration: '',
-            set_type: 'working',
-            band_count: rows[rows.length - 1]?.band_count ?? '',
-            band_kg: rows[rows.length - 1]?.band_kg ?? '',
-            logged: false,
-          },
-        ],
-      };
-    });
+    setSetsByExercise((prev) => ({ ...prev, [exercise.id]: addRow(exercise, prev[exercise.id]) }));
   }
 
   // Nur offene Sätze am Ende der Reihe — geloggte nimmt „Rückgängig" zurück.
   function deleteOpenSet(exercise, index) {
-    setSetsByExercise((prev) => {
-      const rows = prev[exercise.id];
-      if (rows.length <= 1 || rows.slice(index).some((r) => r.logged)) return prev;
-      return {
-        ...prev,
-        [exercise.id]: rows.filter((_, i) => i !== index).map((r, i) => ({ ...r, set_number: i + 1 })),
-      };
-    });
+    setSetsByExercise((prev) => ({ ...prev, [exercise.id]: removeOpenRow(prev[exercise.id], index) }));
   }
 
   // Notiz verzögert speichern, damit ein Reload mitten im Training sie behält.
@@ -955,15 +833,15 @@ export default function Heute() {
   const deloadHint = deloadMessage(progression?.deload);
   const proposalCount = Math.min(progression?.proposals?.length ?? 0, 2);
 
-  const totalPlannedSets = mainExercises.reduce((sum, ex) => sum + plannedSetCount(ex), 0);
-  const loggedSetCount = mainExercises.reduce(
-    (sum, ex) => sum + (setsByExercise[ex.id]?.filter((r) => r.logged).length ?? 0),
-    0
-  );
-  const mainDone = mainExercises.length > 0 && loggedSetCount >= totalPlannedSets;
-  const cooldownDone = cooldownExercises.filter(
-    (ex) => setsByExercise[ex.id]?.some((r) => r.logged)
-  ).length;
+  const {
+    totalPlannedSets,
+    loggedSetCount,
+    mainDone,
+    cooldownDone,
+    doneExerciseCount,
+    anyExerciseLogged,
+    nextOpenExercise,
+  } = workoutProgress(mainExercises, cooldownExercises, setsByExercise);
 
   const focusDisabled = showRestartGate || (!isOnline && !sessionId);
   const focusExercise = focusExerciseId ? mainExercises.find((ex) => ex.id === focusExerciseId) ?? null : null;
@@ -973,23 +851,10 @@ export default function Heute() {
     ? compareExercise(focusExercise, focusRows, historyRes?.prefill?.[focusExercise.id])
     : null;
   const segments = mainExercises.map((ex) => {
-    const rows = setsByExercise[ex.id] ?? [];
-    if (rows.length > 0 && rows.every((r) => r.logged)) return 'done';
+    if (isExerciseDone(setsByExercise[ex.id])) return 'done';
     if (ex.id === focusExerciseId) return 'current';
     return 'rest';
   });
-  const doneExerciseCount = mainExercises.filter((ex) => {
-    const rows = setsByExercise[ex.id] ?? [];
-    return rows.length > 0 && rows.every((r) => r.logged);
-  }).length;
-  const anyExerciseLogged = mainExercises.some((ex) => (setsByExercise[ex.id] ?? []).some((r) => r.logged));
-
-  // Nächste offene Übung — Ziel des „Weiter"-Buttons.
-  const nextOpenExercise =
-    mainExercises.find((ex) => {
-      const rows = setsByExercise[ex.id] ?? [];
-      return !(rows.length > 0 && rows.every((r) => r.logged));
-    }) ?? null;
   const estimateLabel = formatEstimate(estimateWorkoutSeconds(mainExercises, cooldownExercises));
   const cta = buildCta();
 
@@ -1193,8 +1058,7 @@ export default function Heute() {
                 }}
               >
                 {mainExercises.map((ex) => {
-                  const rows = setsByExercise[ex.id] ?? [];
-                  const done = rows.length > 0 && rows.every((r) => r.logged);
+                  const done = isExerciseDone(setsByExercise[ex.id]);
                   return <span key={ex.id} className={`fx-seg${done ? ' is-done' : ''}`} />;
                 })}
               </div>
@@ -1400,7 +1264,7 @@ export default function Heute() {
           <ol className="hx-tray" aria-label="Übungen">
             {mainExercises.map((ex, i) => {
               const rows = setsByExercise[ex.id] || [];
-              const allLogged = rows.length > 0 && rows.every((r) => r.logged);
+              const allLogged = isExerciseDone(rows);
               const prefillSets = historyRes?.prefill?.[ex.id];
               const compare = compareExercise(ex, rows, prefillSets);
               const fromName = replacedNames.get(ex.id);
@@ -1673,13 +1537,13 @@ export default function Heute() {
           replacedFrom={replacedNames.get(focusExercise.id) ?? null}
           onLogCurrentSet={() => handleLogFocusSet(focusExercise)}
           onRemoveSet={(i) => toggleSet(focusExercise, i)}
-          onAdjustBigNumber={(delta, i) => adjustBigNumber(focusExercise, i ?? currentSetIndexFor(focusExercise.id), delta)}
-          onAdjustWeight={(delta, i) => adjustWeight(focusExercise, i ?? currentSetIndexFor(focusExercise.id), delta)}
-          onSetBigNumber={(value, i) => writeBigNumber(focusExercise, i ?? currentSetIndexFor(focusExercise.id), value)}
-          onSetWeight={(value, i) => writeWeight(focusExercise, i ?? currentSetIndexFor(focusExercise.id), value)}
-          onAdjustBand={(delta, i) => updateBand(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_count', (c) => c + delta)}
-          onSetBand={(value, i) => updateBand(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_count', () => Number(value) || 0)}
-          onSetBandKg={(value, i) => updateBand(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_kg', () => Number(value) || DEFAULT_BAND_KG)}
+          onAdjustBigNumber={(delta, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'big', { delta })}
+          onAdjustWeight={(delta, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'weight_kg', { delta })}
+          onSetBigNumber={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'big', { value })}
+          onSetWeight={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'weight_kg', { value })}
+          onAdjustBand={(delta, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_count', { delta })}
+          onSetBand={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_count', { value })}
+          onSetBandKg={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_kg', { value })}
           bodyweightKg={isBandAssisted(focusExercise) ? bodyweightKg : null}
           onSaveBodyweight={saveBodyweight}
           onAddExtraSet={() => addExtraSet(focusExercise)}
