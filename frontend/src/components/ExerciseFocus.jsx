@@ -16,7 +16,8 @@ import { equipmentLabel, splitExerciseName, stepForExercise } from '../lib/equip
 import { DEFAULT_BAND_KG, bodyweightShare, effectiveLoadKg, isBandAssisted } from 'shared/bandAssist';
 import { playRestEnd, playTick, unlockAudio } from '../lib/workoutSounds.js';
 import { useScrollLock } from '../lib/scrollLock.js';
-import { Drum, NumberEditor, fmtNum, prefersReducedMotion } from './Drum.jsx';
+import { fmtNum, prefersReducedMotion } from '../lib/display.js';
+import { Drum, NumberEditor } from './Drum.jsx';
 import '../styles/focus.css';
 
 const HOLD_PREP_SECONDS = 3;

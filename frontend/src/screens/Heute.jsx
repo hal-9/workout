@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { createSetSync, getQueuedSets, mergeQueuedSets } from '../offlineQueue.js';
 import { parseUtc, mondayStart } from '../lib/dates.js';
 import { compareExercise } from '../lib/exerciseCompare.js';
-import { isCooldownExercise, splitPhases } from '../lib/cooldown.js';
+import { splitPhases } from '../lib/cooldown.js';
 import { bestsByExerciseId } from '../lib/records.js';
 import { summarizeSession } from '../lib/completion.js';
 import { deloadMessage } from '../lib/progressionView.js';
@@ -13,7 +13,7 @@ import WorkoutCompleteOverlay from '../components/WorkoutCompleteOverlay.jsx';
 import ExerciseDetailSheet from '../components/ExerciseDetailSheet.jsx';
 import MuscleModal from '../components/MuscleModal.jsx';
 import { formatDuration } from 'shared/duration';
-import { WEEKDAYS, WEEKDAY_LABELS, projectWeek, weekProgress, todayWeekday } from '../lib/schedule.js';
+import { WEEKDAYS, WEEKDAY_LABELS, doneInWeek, projectWeek, weekProgress, todayWeekday } from '../lib/schedule.js';
 import { estimateWorkoutSeconds, formatEstimate } from '../lib/workoutEstimate.js';
 import { cacheGet, cacheSet, isOfflineError } from '../lib/offlineCache.js';
 import { clearResumeState, loadResumeState, saveResumeState } from '../lib/workoutResume.js';
@@ -172,7 +172,7 @@ export default function Heute() {
     if (!saved) return;
     if (saved.rest) rest.set(saved.rest);
     if (saved.focusExerciseId) setFocusExerciseId(saved.focusExerciseId);
-  }, [sessionId]);
+  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!sessionId) return;
@@ -219,14 +219,7 @@ export default function Heute() {
   const noteSaveRef = useRef(null);
 
   // Wochen-Status: jüngste finished Session je day_key innerhalb der lokalen Kalenderwoche (Mo–So)
-  const weekStart = mondayStart();
-  const doneThisWeek = new Map();
-  for (const s of recent?.sessions ?? []) {
-    const finished = parseUtc(s.finished_at);
-    if (finished >= weekStart && !doneThisWeek.has(s.day_key)) {
-      doneThisWeek.set(s.day_key, finished);
-    }
-  }
+  const doneThisWeek = doneInWeek(recent?.sessions, mondayStart());
   // Wochen-Reihenfolge ggf. per Workout-Tausch überschrieben (localStorage, nur diese Woche)
   const orderedPlan = plan ? applyWeekOrder(plan) : plan;
   const projection = orderedPlan ? projectWeek(orderedPlan, doneThisWeek) : { days: [], nextKey: null, todayEntry: null, trainedToday: false };

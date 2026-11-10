@@ -1,4 +1,4 @@
-import { localDateKey } from './dates.js';
+import { localDateKey, parseUtc } from './dates.js';
 
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
@@ -13,6 +13,20 @@ const DEFAULT_SPREAD = {
   6: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
   7: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
 };
+
+/**
+ * Erledigt-Stand einer Woche: Workout (day_key) → Zeitpunkt der ersten
+ * passenden Session in der Liste (die Listen kommen neueste zuerst).
+ * Eingabe für projectWeek und weekProgress.
+ */
+export function doneInWeek(sessions, weekStart) {
+  const done = new Map();
+  for (const s of sessions ?? []) {
+    const finished = parseUtc(s.finished_at);
+    if (finished >= weekStart && !done.has(s.day_key)) done.set(s.day_key, finished);
+  }
+  return done;
+}
 
 function weekdayIndex(refDate = new Date()) {
   return (refDate.getDay() + 6) % 7;

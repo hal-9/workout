@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { projectWeek, weekProgress } from './schedule.js';
+import { doneInWeek, projectWeek, weekProgress } from './schedule.js';
 
 // Feste Woche: Mo 2026-08-24 … So 2026-08-30 (lokale Zeit)
 const MON = new Date(2026, 7, 24);
@@ -109,5 +109,25 @@ describe('weekProgress', () => {
   it('zählt erledigte Plan-Tage', () => {
     const done = new Map([['d1', day(0)]]);
     expect(weekProgress(plan4, done)).toEqual({ done: 1, total: 4 });
+  });
+});
+
+describe('doneInWeek', () => {
+  const sql = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+
+  it('nimmt je Workout die erste Session der Liste und lässt frühere Wochen weg', () => {
+    const sessions = [
+      { day_key: 'd1', finished_at: sql(day(2)) },
+      { day_key: 'd2', finished_at: sql(day(1)) },
+      { day_key: 'd1', finished_at: sql(day(0)) },
+      { day_key: 'd3', finished_at: sql(day(-2)) },
+    ];
+    const done = doneInWeek(sessions, MON);
+    expect([...done.keys()]).toEqual(['d1', 'd2']);
+    expect(done.get('d1').getTime()).toBe(day(2).getTime());
+  });
+
+  it('ohne Sessions leer', () => {
+    expect(doneInWeek(undefined, MON).size).toBe(0);
   });
 });

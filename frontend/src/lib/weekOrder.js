@@ -1,4 +1,4 @@
-import { localDateKey } from './dates.js';
+import { localDateKey, mondayStart } from './dates.js';
 import { WEEKDAYS } from './schedule.js';
 
 // Workout-Tausch für die aktuelle Woche: der gewählte Tag rückt in der Sequenz
@@ -7,9 +7,7 @@ import { WEEKDAYS } from './schedule.js';
 const STORAGE_KEY = 'weekOrder';
 
 function currentWeekKey(refDate = new Date()) {
-  const offset = (refDate.getDay() + 6) % 7;
-  const monday = new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate() - offset);
-  return localDateKey(monday);
+  return localDateKey(mondayStart(0, refDate));
 }
 
 function readOrder(refDate) {

@@ -2,8 +2,8 @@ export function parseUtc(ts) {
   return new Date(ts.replace(' ', 'T') + 'Z');
 }
 
-export function mondayStart(weeksAgo = 0) {
-  const now = new Date();
+// Wochenbeginn (Montag 0:00, Gerätezeit) — die eine Regel fürs Frontend.
+export function mondayStart(weeksAgo = 0, now = new Date()) {
   const offset = (now.getDay() + 6) % 7;
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset - weeksAgo * 7);
 }

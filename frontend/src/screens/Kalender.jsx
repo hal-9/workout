@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import { addDays, formatWeekLabel, localDateKey, mondayStart, parseUtc, toSqlUtc } from '../lib/dates.js';
 import { formatDuration } from 'shared/duration';
-import { WEEKDAYS, WEEKDAY_LABELS, assignWeekdays, projectWeek, weekProgress } from '../lib/schedule.js';
+import { WEEKDAYS, WEEKDAY_LABELS, assignWeekdays, doneInWeek, projectWeek, weekProgress } from '../lib/schedule.js';
 import { applyWeekOrder } from '../lib/weekOrder.js';
 
 import Button from '../components/ui/Button.jsx';
@@ -60,14 +60,12 @@ export default function Kalender() {
 
   // Erledigte Sessions nach lokalem Datum gruppieren
   const byDate = new Map();
-  const doneDates = new Map();
   for (const s of range?.sessions ?? []) {
-    const finished = parseUtc(s.finished_at);
-    const key = localDateKey(finished);
+    const key = localDateKey(parseUtc(s.finished_at));
     if (!byDate.has(key)) byDate.set(key, []);
     byDate.get(key).push(s);
-    if (!doneDates.has(s.day_key)) doneDates.set(s.day_key, finished);
   }
+  const doneDates = doneInWeek(range?.sessions, weekStart);
 
   // Aktuelle Woche zeigt die Projektion (Sequenz rutscht nach), vergangene Wochen den Ziel-Rhythmus.
   const dueByWeekday = assignWeekdays(plan);

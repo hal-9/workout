@@ -1,15 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { fmtNum, prefersReducedMotion } from '../lib/display.js';
 import { playTick } from '../lib/workoutSounds.js';
 
 const DRUM_STEP_PX = 40;
 const DRUM_MAX_FLICK_STEPS = 8;
-
-export function prefersReducedMotion() {
-  return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-}
-
-// Deutsche Dezimalschreibweise: 22.5 → „22,5"
-export const fmtNum = (v) => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',');
 
 function rubberBand(overshoot, dim) {
   const c = 0.55;
