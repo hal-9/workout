@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'soundEnabled';
 
 let audioCtx = null;
+let suspendTimer = null;
 
 function getContext() {
   if (!audioCtx) {
@@ -48,6 +49,11 @@ function playTone(frequency, durationMs, gain = 0.15) {
   amp.gain.exponentialRampToValueAtTime(0.001, now + durationMs / 1000);
   osc.start(now);
   osc.stop(now + durationMs / 1000);
+
+  // Akku: ein laufender AudioContext hält die Audio-Hardware wach. Kurz nach
+  // dem letzten Ton schlafen legen; der nächste playTone weckt ihn wieder.
+  clearTimeout(suspendTimer);
+  suspendTimer = setTimeout(() => ctx.suspend().catch(() => {}), durationMs + 1000);
 }
 
 export function playTick() {

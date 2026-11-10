@@ -435,10 +435,9 @@
 }
 
 @keyframes fx-seg-breathe {
+  /* Nur opacity (läuft im Compositor) — box-shadow würde jeden Frame neu malen. */
   50% {
     opacity: 0.4;
-    box-shadow: 0 0 2px 0 color-mix(in srgb, var(--primary) 40%, transparent),
-      0 0 4px 0 transparent;
   }
 }
 

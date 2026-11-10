@@ -449,9 +449,21 @@ main {
   100% { transform: translate(0, 0); }
 }
 
-.btn-primary:disabled .mesh i,
-.btn-primary:disabled .mesh::after {
+/* Akku: Dauer-Animationen halten GPU und Display die ganze Session wach.
+   Das Mesh ruht (Knöpfe, erledigte Sätze) und bewegt sich nur beim Drücken
+   und beim „Satz geschafft“-Puls. Die Bühnen (.mesh-stage) sind kurzlebig
+   und laufen weiter. */
+.mesh:not(.mesh-stage) i {
   animation-play-state: paused;
+}
+
+.mesh:not(.mesh-stage)::after {
+  animation: none;
+}
+
+.btn-primary:active:not(:disabled) .mesh i,
+.set-logged-pulse .mesh i {
+  animation-play-state: running;
 }
 
 /* ---- Wortmarke: Verlauf in den Buchstaben ---- */
@@ -468,19 +480,12 @@ main {
     linear-gradient(var(--wm0), var(--wm2));
   background-size: 110px 110px, 200% 200%, 200% 200%, 200% 200%, 100% 100%;
   background-blend-mode: soft-light, normal, normal, normal, normal;
-  animation: wordmark-drift 3.5s ease-in-out infinite alternate;
 }
 
 /* Wie bei LiLief-Einkauf/-Kino: App-Name dünner hinter der Marke. */
 .wordmark em {
   font-style: normal;
   font-weight: 500;
-}
-
-@keyframes wordmark-drift {
-  0% { background-position: 0 0, 0% 30%, 60% 100%, 100% 0%, 0 0; }
-  50% { background-position: 30px 20px, 70% 80%, 10% 20%, 40% 90%, 0 0; }
-  100% { background-position: 60px 0, 100% 10%, 80% 60%, 0% 40%, 0 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -490,8 +495,7 @@ main {
   }
 
   .mesh i,
-  .mesh::after,
-  .wordmark {
+  .mesh::after {
     animation: none;
   }
 }
