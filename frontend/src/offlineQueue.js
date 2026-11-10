@@ -71,26 +71,6 @@ function keyFor(payload) {
 
 const newRev = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-function enqueue(key, sessionId, operation, payload) {
-  return idbStore.put({ key, rev: newRev(), userId: currentUserId, sessionId, operation, payload });
-}
-
-export function enqueueSet(sessionId, payload) {
-  return enqueue(keyFor({ session_id: sessionId, ...payload }), sessionId, 'upsert', payload);
-}
-
-export function enqueueDelete(sessionId, payload) {
-  return enqueue(keyFor({ session_id: sessionId, ...payload }), sessionId, 'delete', payload);
-}
-
-export function enqueueFinish(sessionId, payload = {}) {
-  return enqueue(`finish:${sessionId}`, sessionId, 'finish', payload);
-}
-
-export function cancelQueuedSet(sessionId, payload) {
-  return idbStore.remove(keyFor({ session_id: sessionId, ...payload }));
-}
-
 // Alte Einträge (vor Account-Bindung) haben keine userId — die gehören
 // niemand Bestimmtem und laufen weiter; der Server prüft den Besitz.
 const ownedBy = (userId) => (e) => e.userId == null || e.userId === userId;
@@ -143,9 +123,85 @@ export async function replayWith(store, handlers, userId) {
 // Ein Sync zur Zeit pro Tab: online-Event, Indikator und Abschluss können
 // gleichzeitig anstoßen — sie reihen sich hintereinander.
 let chain = Promise.resolve();
-export function syncQueue(handlers = defaultHandlers) {
-  chain = chain.then(() => replayWith(idbStore, handlers, currentUserId)).catch(() => {});
+export function syncQueue(handlers = defaultHandlers, store = idbStore) {
+  chain = chain.then(() => replayWith(store, handlers, currentUserId)).catch(() => {});
   return chain;
+}
+
+/**
+ * Satz-Änderungen einer Session zum Server bringen. Eine Regel für Loggen,
+ * Entfernen und nachträgliches Ändern: sofort senden; ohne Netz oder bei
+ * Ablehnung in die Warteschlange — der Sync wiederholt Netzfehler und zeigt
+ * Ablehnungen an, statt sie still zu verlieren.
+ * `onSent` läuft nach jedem erfolgreichen Senden. Tests geben Speicher und
+ * Handler hinein.
+ */
+export function createSetSync({ store = idbStore, handlers = defaultHandlers, onSent = () => {}, delayMs = 600 } = {}) {
+  const pending = new Map();
+  const put = (key, sessionId, operation, payload) =>
+    store.put({ key, rev: newRev(), userId: currentUserId, sessionId, operation, payload });
+
+  async function send(sessionId, operation, payload) {
+    const key = keyFor({ session_id: sessionId, ...payload });
+    try {
+      if (operation === 'delete') await handlers.deleteSet(sessionId, payload);
+      else await handlers.postSet(sessionId, payload);
+      // Ältere Offline-Version desselben Satzes darf das nicht überschreiben.
+      await store.remove(key);
+      onSent();
+      return true;
+    } catch {
+      await put(key, sessionId, operation, payload);
+      return false;
+    }
+  }
+
+  // Alle entprellten Änderungen jetzt senden (Abschluss, Verlassen).
+  function flush() {
+    const runs = [...pending.values()];
+    for (const { timer } of runs) clearTimeout(timer);
+    return Promise.all(runs.map(({ run }) => run()));
+  }
+
+  return {
+    /** Satz speichern. `true` = beim Server, `false` = in der Warteschlange. */
+    save: (sessionId, payload) => send(sessionId, 'upsert', payload),
+    remove: (sessionId, setKey) => send(sessionId, 'delete', setKey),
+    /**
+     * Entprellt speichern, pro `key` nur der letzte Stand. `getPayload` wird
+     * erst beim Senden gefragt; `null` heißt: nichts mehr zu speichern.
+     */
+    saveLater(sessionId, key, getPayload) {
+      clearTimeout(pending.get(key)?.timer);
+      const run = async () => {
+        pending.delete(key);
+        const payload = getPayload();
+        if (payload) await send(sessionId, 'upsert', payload);
+      };
+      pending.set(key, { timer: setTimeout(run, delayMs), run });
+    },
+    flush,
+    /**
+     * Workout abschließen — immer nach allen Satz-Änderungen. Bleibt für die
+     * Session etwas offen (offline), reiht sich der Abschluss dahinter ein:
+     * `{ queued: true }`. Sonst `{ queued: false, result }`. Lehnt der Server
+     * den Abschluss ab, fliegt der Fehler.
+     */
+    async finish(sessionId, payload) {
+      await flush();
+      await syncQueue(handlers, store);
+      const open = (await store.getAll()).filter((e) => ownedBy(currentUserId)(e) && !e.failed);
+      if (!open.some((e) => e.sessionId === sessionId)) {
+        try {
+          return { queued: false, result: await handlers.postFinish(sessionId, payload) };
+        } catch (err) {
+          if (err.status) throw err;
+        }
+      }
+      await put(`finish:${sessionId}`, sessionId, 'finish', payload);
+      return { queued: true };
+    },
+  };
 }
 
 /**

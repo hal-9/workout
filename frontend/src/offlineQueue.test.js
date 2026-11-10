@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergeQueuedSets, replayWith } from './offlineQueue.js';
+import { createSetSync, mergeQueuedSets, replayWith } from './offlineQueue.js';
 
 // Speicher im Arbeitsspeicher mit derselben Schnittstelle wie IndexedDB.
 function memoryStore(entries) {
@@ -7,6 +7,12 @@ function memoryStore(entries) {
   return {
     map,
     getAll: async () => [...map.values()].sort((a, b) => (a.key < b.key ? -1 : 1)),
+    put: async (entry) => {
+      map.set(entry.key, entry);
+    },
+    remove: async (key) => {
+      map.delete(key);
+    },
     removeIfUnchanged: async (key, rev) => {
       if (map.get(key)?.rev === rev) map.delete(key);
     },
@@ -133,5 +139,89 @@ describe('mergeQueuedSets', () => {
       7
     );
     expect(merged).toEqual([log(1, 10)]);
+  });
+});
+
+describe('createSetSync', () => {
+  const offline = () => Promise.reject(new Error('Failed to fetch'));
+  const payload = (reps, n = 1) => ({ exercise_id: 'row', set_number: n, reps });
+
+  function setup(handlers, entries = []) {
+    const store = memoryStore(entries);
+    const sent = [];
+    const sync = createSetSync({
+      store,
+      handlers: {
+        postSet: async (sid, p) => sent.push(['set', p.reps]),
+        deleteSet: async () => sent.push(['delete']),
+        postFinish: async () => (sent.push(['finish']), { session_id: 7 }),
+        ...handlers,
+      },
+      onSent: () => sent.push(['onSent']),
+      delayMs: 60_000,
+    });
+    return { store, sent, sync };
+  }
+
+  it('online: Satz geht direkt zum Server, eine ältere Offline-Version fliegt raus', async () => {
+    const { store, sent, sync } = setup({}, [set('7:row:1', 8)]);
+    expect(await sync.save(7, payload(10))).toBe(true);
+    expect(sent).toEqual([['set', 10], ['onSent']]);
+    expect(store.map.size).toBe(0);
+  });
+
+  it('offline: Loggen und Entfernen landen in der Warteschlange', async () => {
+    const { store, sync } = setup({ postSet: offline, deleteSet: offline });
+    expect(await sync.save(7, payload(10, 1))).toBe(false);
+    expect(await sync.remove(7, { exercise_id: 'row', set_number: 2 })).toBe(false);
+    expect([...store.map.values()].map((e) => [e.key, e.operation])).toEqual([
+      ['7:row:1', 'upsert'],
+      ['7:row:2', 'delete'],
+    ]);
+  });
+
+  it('abgelehnt: bleibt in der Warteschlange und wird beim Sync sichtbar statt verloren', async () => {
+    const reject = () => Promise.reject(httpError(422));
+    const { store, sync } = setup({ postSet: reject });
+    expect(await sync.save(7, payload(10))).toBe(false);
+    await replayWith(store, { postSet: reject }, null);
+    expect(store.map.get('7:row:1').failed).toBe(422);
+  });
+
+  it('entprellt: pro Satz nur der letzte Stand, erst beim Senden gelesen', async () => {
+    const { sent, sync } = setup();
+    let reps = 8;
+    sync.saveLater(7, 'row:0', () => payload(reps));
+    reps = 11;
+    sync.saveLater(7, 'row:0', () => payload(reps));
+    sync.saveLater(7, 'row:1', () => null); // Satz inzwischen nicht mehr erledigt
+    await sync.flush();
+    expect(sent).toEqual([['set', 11], ['onSent']]);
+    await sync.flush();
+    expect(sent).toHaveLength(2);
+  });
+
+  it('Abschluss wartet auf ausstehende Änderungen und liefert die Antwort', async () => {
+    const { sent, sync } = setup();
+    sync.saveLater(7, 'row:0', () => payload(9));
+    const outcome = await sync.finish(7, { note: null });
+    expect(sent.map(([kind]) => kind)).toEqual(['set', 'onSent', 'finish']);
+    expect(outcome).toEqual({ queued: false, result: { session_id: 7 } });
+  });
+
+  it('Abschluss offline oder hinter offenen Sätzen reiht sich in die Warteschlange', async () => {
+    const { store, sync } = setup({ postSet: offline, postFinish: offline });
+    await sync.save(7, payload(10));
+    expect(await sync.finish(7, { note: 'x' })).toEqual({ queued: true });
+    expect(store.map.get('finish:7')).toMatchObject({ operation: 'finish', payload: { note: 'x' } });
+
+    const alone = setup({ postFinish: offline });
+    expect(await alone.sync.finish(7, {})).toEqual({ queued: true });
+  });
+
+  it('vom Server abgelehnter Abschluss wird gemeldet, nicht eingereiht', async () => {
+    const { store, sync } = setup({ postFinish: () => Promise.reject(httpError(409)) });
+    await expect(sync.finish(7, {})).rejects.toMatchObject({ status: 409 });
+    expect(store.map.size).toBe(0);
   });
 });

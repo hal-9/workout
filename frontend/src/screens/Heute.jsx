@@ -1,16 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
-import {
-  cancelQueuedSet,
-  enqueueDelete,
-  enqueueFinish,
-  enqueueSet,
-  getQueuedSets,
-  mergeQueuedSets,
-  syncQueue,
-} from '../offlineQueue.js';
+import { createSetSync, getQueuedSets, mergeQueuedSets } from '../offlineQueue.js';
 import { parseUtc, mondayStart } from '../lib/dates.js';
 import { compareExercise } from '../lib/exerciseCompare.js';
 import { isCooldownExercise, splitPhases } from '../lib/cooldown.js';
@@ -211,15 +203,24 @@ export default function Heute() {
   // laufen unter der Ersatz-Id, Persistenz in sessions.adaptations_json.replaced.
   const [replaced, setReplaced] = useState([]);
   const [swapTarget, setSwapTarget] = useState(null);
-  // Nachträglich geänderte, schon geloggte Sätze werden verzögert neu gepostet.
-  const persistTimersRef = useRef({});
+  // Satz-Änderungen zum Server (oder offline in die Warteschlange). Nach jedem
+  // Senden den Offline-Cache der laufenden Session aktuell halten (Kaltstart ohne Netz).
+  const setSync = useMemo(
+    () => createSetSync({ onSent: () => queryClient.invalidateQueries({ queryKey: ['sessions-recent'] }) }),
+    [queryClient]
+  );
   const setsRef = useRef({});
   useEffect(() => {
     setsRef.current = setsByExercise;
   }, [setsByExercise]);
   // Verlassen des Screens speichert ausstehende Satz-Änderungen sofort,
   // statt sie mit dem Timer zu verwerfen.
-  useEffect(() => () => flushPendingEdits(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () => {
+      setSync.flush();
+    },
+    [setSync]
+  );
   const replacedExerciseById = new Map(replaced.map((r) => [r.exercise.id, r.exercise]));
   const [note, setNote] = useState('');
   const [noteOpen, setNoteOpen] = useState(false);
@@ -419,29 +420,8 @@ export default function Heute() {
       return; // Session-Start fehlgeschlagen — Haken bleibt unverändert
     }
 
-    if (nextLogged) {
-      const payload = rowPayload(exercise, row);
-
-      try {
-        await api.post(`/sessions/${sid}/sets`, payload);
-        // Ältere Offline-Version desselben Satzes darf das nicht überschreiben.
-        await cancelQueuedSet(sid, setKey);
-        // Offline-Cache der laufenden Session aktuell halten (Kaltstart ohne Netz).
-        queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
-      } catch (err) {
-        if (err.status) throw err;
-        await enqueueSet(sid, payload);
-      }
-    } else {
-      try {
-        await api.delete(`/sessions/${sid}/sets`, setKey);
-        await cancelQueuedSet(sid, setKey);
-        queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
-      } catch (err) {
-        if (err.status) throw err;
-        await enqueueDelete(sid, setKey);
-      }
-    }
+    if (nextLogged) await setSync.save(sid, rowPayload(exercise, row));
+    else await setSync.remove(sid, setKey);
 
     setSetsByExercise((prev) => ({
       ...prev,
@@ -495,34 +475,14 @@ export default function Heute() {
     queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
   }
 
-  // Erledigter Satz nachträglich geändert: Upsert an den Server, entprellt pro Satz.
-  // Gleicher Offline-Fallback wie beim Loggen (Queue statt Verlust).
+  // Erledigter Satz nachträglich geändert: entprellt neu speichern, mit dem
+  // Stand der Zeile zum Sendezeitpunkt.
   function schedulePersist(exercise, index) {
-    const key = `${exercise.id}:${index}`;
-    clearTimeout(persistTimersRef.current[key]?.timer);
-    const run = async () => {
-      delete persistTimersRef.current[key];
+    if (!sessionId) return;
+    setSync.saveLater(sessionId, `${exercise.id}:${index}`, () => {
       const row = setsRef.current[exercise.id]?.[index];
-      if (!row?.logged || !sessionId) return;
-      const payload = rowPayload(exercise, row);
-      try {
-        await api.post(`/sessions/${sessionId}/sets`, payload);
-        await cancelQueuedSet(sessionId, { exercise_id: exercise.id, set_number: row.set_number });
-        queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
-      } catch {
-        // Offline oder abgelehnt: in die Warteschlange. Der Sync wiederholt
-        // Netzfehler und zeigt Ablehnungen an, statt sie still zu verlieren.
-        await enqueueSet(sessionId, payload);
-      }
-    };
-    persistTimersRef.current[key] = { timer: setTimeout(run, 600), run };
-  }
-
-  // Alle entprellten Änderungen jetzt speichern (Abschluss, Verlassen).
-  function flushPendingEdits() {
-    const pending = Object.values(persistTimersRef.current);
-    for (const { timer } of pending) clearTimeout(timer);
-    return Promise.all(pending.map(({ run }) => run()));
+      return row?.logged ? rowPayload(exercise, row) : null;
+    });
   }
 
   // Wert eines Satzes ändern. Gerechnet wird im State-Update selbst, damit
@@ -666,16 +626,12 @@ export default function Heute() {
     setFinishPending(true);
     setFinishError(null);
     try {
-      // Erst alle Satz-Änderungen zum Server, dann „fertig". Bleibt für diese
-      // Session etwas offen (offline), reiht sich der Abschluss dahinter ein.
-      await flushPendingEdits();
-      await syncQueue();
-      if ((await getQueuedSets()).some((e) => e.sessionId === sessionId)) {
-        await enqueueFinish(sessionId, { note: note.trim() || null });
+      const outcome = await setSync.finish(sessionId, { note: note.trim() || null });
+      if (outcome.queued) {
         setFinishError('Offline gespeichert — Sync beim nächsten Online-Status.');
         return;
       }
-      const res = await api.post(`/sessions/${sessionId}/finish`, { note: note.trim() || null });
+      const res = outcome.result;
       queryClient.invalidateQueries({ queryKey: ['history'] });
       queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
       queryClient.invalidateQueries({ queryKey: ['sessions-range'] });
@@ -694,17 +650,8 @@ export default function Heute() {
         day_name: dayPlan?.name ?? 'Workout',
         stats: summarizeSession(dayPlan, res.summary, sessionStartedAt ? Date.now() - sessionStartedAt : null),
       });
-    } catch (err) {
-      if (!err.status && sessionId) {
-        try {
-          await enqueueFinish(sessionId, { note: note.trim() || null });
-          setFinishError('Offline gespeichert — Sync beim nächsten Online-Status.');
-        } catch {
-          setFinishError('Abschließen fehlgeschlagen. Bitte erneut versuchen.');
-        }
-      } else {
-        setFinishError('Abschließen fehlgeschlagen. Bitte erneut versuchen.');
-      }
+    } catch {
+      setFinishError('Abschließen fehlgeschlagen. Bitte erneut versuchen.');
     } finally {
       setFinishPending(false);
     }
