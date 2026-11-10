@@ -146,6 +146,28 @@ describe('Übungs-Tausch via adaptations.replaced', () => {
     expect(stats.body.volume_by_muscle.find((m) => m.muscle === 'Brust · Trizeps')?.sets).toBe(2);
   });
 
+  it('Finish meldet einen Rekord der getauschten Übung', async () => {
+    async function swappedWorkout(id, reps) {
+      await request(app)
+        .post(`/api/sessions/${id}/adaptations`)
+        .set('Cookie', cookie)
+        .send({ replaced: [{ original_id: 'bp', exercise: pushup }] });
+      await request(app)
+        .post(`/api/sessions/${id}/sets`)
+        .set('Cookie', cookie)
+        .send({ exercise_id: 'a-pushup', set_number: 1, reps, weight_kg: null, duration_s: null });
+      return request(app).post(`/api/sessions/${id}/finish`).set('Cookie', cookie).send({});
+    }
+
+    await swappedWorkout(sessionId, 10);
+    const next = await request(app).post('/api/sessions').set('Cookie', cookie).send({ day_key: 'push' });
+    const res = await swappedWorkout(next.body.session_id, 12);
+
+    expect(res.body.new_records).toEqual([
+      expect.objectContaining({ exercise_id: 'a-pushup', name: 'Liegestütze', kind: 'reps', value: 12, previous: 10 }),
+    ]);
+  });
+
   it('/history liefert Prefill für zusätzliche Ids', async () => {
     await request(app)
       .post(`/api/sessions/${sessionId}/sets`)

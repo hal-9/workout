@@ -1,21 +1,20 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
 import { planSchema } from '../planSchema.js';
+import { activePlan } from '../sessionExercises.js';
 
 export function planRouter(db) {
   const router = Router();
   router.use(requireAuth(db));
 
   router.get('/plan', (req, res) => {
-    const plan = db
-      .prepare('SELECT id, json_payload FROM plans WHERE user_id = ? AND active = 1')
-      .get(req.user.id);
+    const active = activePlan(db, req.user.id);
 
-    if (!plan) {
+    if (!active) {
       return res.status(404).json({ error: 'no active plan' });
     }
 
-    res.json({ ...JSON.parse(plan.json_payload), plan_id: plan.id });
+    res.json({ ...active.plan, plan_id: active.id });
   });
 
   router.post('/plan', (req, res) => {

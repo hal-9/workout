@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
 import { findPlanExercise, nextTargets } from 'shared/nextTargets';
+import { activePlan, NOT_LIGHT } from '../sessionExercises.js';
 
 export function historyRouter(db) {
   const router = Router();
@@ -12,13 +13,11 @@ export function historyRouter(db) {
       return res.status(422).json({ error: 'day_key required' });
     }
 
-    const plan = db
-      .prepare('SELECT json_payload FROM plans WHERE user_id = ? AND active = 1')
-      .get(req.user.id);
-    if (!plan) {
+    const active = activePlan(db, req.user.id);
+    if (!active) {
       return res.status(409).json({ error: 'no active plan' });
     }
-    const parsedPlan = JSON.parse(plan.json_payload);
+    const parsedPlan = active.plan;
     const day = parsedPlan.days.find((d) => d.key === day_key);
     if (!day) {
       return res.status(422).json({ error: 'unknown day_key' });
@@ -40,7 +39,7 @@ export function historyRouter(db) {
       `SELECT sessions.id, sessions.plan_id FROM sessions
        JOIN set_logs ON set_logs.session_id = sessions.id
        WHERE sessions.user_id = ? AND sessions.status = 'finished'
-         AND COALESCE(json_extract(sessions.adaptations_json, '$.light'), 0) = 0
+         AND ${NOT_LIGHT}
          AND set_logs.exercise_id = ?
        ORDER BY sessions.finished_at DESC, sessions.id DESC
        LIMIT 1`

@@ -1,101 +1,24 @@
 import { isCooldown } from 'shared/exerciseProgress';
 import { bestsForExercise, mergeBests, pickRecord, sessionMetrics, sessionTonnage } from 'shared/records';
-import { replacedExercisesForUser } from './sessionExercises.js';
+import { activePlan, exerciseMetaForUser, finishedSessions, utcMondayOf } from './sessionExercises.js';
 
 const SESSION_WINDOW_DAYS = 84; // 12 Wochen für Heatmap und Tonnage-Trend
 const MUSCLE_WINDOW_DAYS = 28;
 
-// Übungs-Metadaten aus allen Plan-Versionen des Nutzers, damit auch ältere Sessions
-// noch eine Muskelgruppe und einen Typ haben. Der aktive Plan gewinnt. Im Workout
-// getauschte Übungen kommen aus den Sessions selbst (kein Plan kennt sie).
-function exerciseMetaForUser(db, userId) {
-  const rows = db
-    .prepare('SELECT json_payload, active FROM plans WHERE user_id = ? ORDER BY active ASC, id ASC')
-    .all(userId);
-
-  const meta = new Map();
-  for (const [id, exercise] of replacedExercisesForUser(db, userId)) {
-    if (!isCooldown(exercise)) meta.set(id, exercise);
-  }
-  for (const row of rows) {
-    let plan;
-    try {
-      plan = JSON.parse(row.json_payload);
-    } catch {
-      continue;
-    }
-    for (const day of plan.days ?? []) {
-      for (const ex of day.exercises ?? []) {
-        if (isCooldown(ex)) continue;
-        meta.set(ex.id, ex);
-      }
-    }
-  }
-  return meta;
-}
-
-function activePlan(db, userId) {
-  const row = db
-    .prepare('SELECT id, json_payload FROM plans WHERE user_id = ? AND active = 1')
-    .get(userId);
-  if (!row) return null;
-  try {
-    return { id: row.id, ...JSON.parse(row.json_payload) };
-  } catch {
-    return null;
-  }
-}
-
-function logRows(db, userId, windowDays) {
-  const params = [userId];
-  let windowClause = '';
-  if (windowDays) {
-    windowClause = "AND s.finished_at >= datetime('now', ?)";
-    params.push(`-${windowDays} days`);
-  }
-  return db
-    .prepare(
-      `SELECT s.id AS session_id, s.day_key, s.finished_at,
-              sl.exercise_id, sl.set_number, sl.reps, sl.weight_kg, sl.duration_s
-       FROM sessions s
-       JOIN set_logs sl ON sl.session_id = s.id
-       WHERE s.user_id = ? AND s.status = 'finished' ${windowClause}
-       ORDER BY s.finished_at ASC, sl.set_number ASC`
-    )
-    .all(...params);
-}
-
-function groupBySession(rows) {
-  const sessions = new Map();
-  for (const row of rows) {
-    if (!sessions.has(row.session_id)) {
-      sessions.set(row.session_id, {
-        session_id: row.session_id,
-        day_key: row.day_key,
-        finished_at: row.finished_at,
-        setsByExercise: new Map(),
-      });
-    }
-    const session = sessions.get(row.session_id);
-    if (!session.setsByExercise.has(row.exercise_id)) {
-      session.setsByExercise.set(row.exercise_id, []);
-    }
-    session.setsByExercise.get(row.exercise_id).push({
-      set_number: row.set_number,
-      reps: row.reps,
-      weight_kg: row.weight_kg,
-      duration_s: row.duration_s,
-    });
-  }
-  return [...sessions.values()];
+// SQL-Timestamp (UTC) vor `days` Tagen — vergleichbar mit finished_at als String.
+function cutoff(days) {
+  return new Date(Date.now() - days * 86400000).toISOString().slice(0, 19).replace('T', ' ');
 }
 
 export function buildStatsForUser(db, userId) {
-  const plan = activePlan(db, userId);
-  if (!plan) return null;
+  const active = activePlan(db, userId);
+  if (!active) return null;
+  const { plan } = active;
 
   const meta = exerciseMetaForUser(db, userId);
-  const recentSessions = groupBySession(logRows(db, userId, SESSION_WINDOW_DAYS));
+  const allSessions = finishedSessions(db, userId);
+  const sessionCutoff = cutoff(SESSION_WINDOW_DAYS);
+  const recentSessions = allSessions.filter((session) => session.finished_at >= sessionCutoff);
 
   // Pro Session: Tonnage (nur Gewichtsübungen) und Satzzahl ohne Cooldown.
   const sessions = recentSessions.map((session) => {
@@ -116,10 +39,7 @@ export function buildStatsForUser(db, userId) {
     };
   });
 
-  const muscleCutoff = new Date(Date.now() - MUSCLE_WINDOW_DAYS * 86400000)
-    .toISOString()
-    .slice(0, 19)
-    .replace('T', ' ');
+  const muscleCutoff = cutoff(MUSCLE_WINDOW_DAYS);
 
   const byMuscle = new Map();
   for (const session of recentSessions) {
@@ -139,7 +59,6 @@ export function buildStatsForUser(db, userId) {
     .sort((a, b) => b.sets - a.sets);
 
   // Bestwerte über die gesamte Historie, nur Übungen des aktiven Plans.
-  const allSessions = groupBySession(logRows(db, userId, null));
   const records = [];
   for (const day of plan.days ?? []) {
     for (const exercise of day.exercises ?? []) {
@@ -161,7 +80,7 @@ export function buildStatsForUser(db, userId) {
   }
 
   return {
-    plan_id: plan.id,
+    plan_id: active.id,
     plan_days: plan.days?.length ?? 0,
     window_days: SESSION_WINDOW_DAYS,
     muscle_window_days: MUSCLE_WINDOW_DAYS,
@@ -169,15 +88,6 @@ export function buildStatsForUser(db, userId) {
     volume_by_muscle,
     records,
   };
-}
-
-// UTC-Montag der Woche eines SQL-Timestamps ('YYYY-MM-DD HH:MM:SS').
-// Konvention M20/M19: Wochen- und Monatsgrenzen serverseitig in UTC,
-// wie finished_at selbst (Abweichung zur lokalen Woche max. Randstunden).
-function utcMondayOf(sqlTs) {
-  const d = new Date(sqlTs.replace(' ', 'T') + 'Z');
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
 }
 
 /**
@@ -188,7 +98,7 @@ function utcMondayOf(sqlTs) {
  */
 export function buildTreeForUser(db, userId) {
   const meta = exerciseMetaForUser(db, userId);
-  const sessions = groupBySession(logRows(db, userId, null));
+  const sessions = finishedSessions(db, userId);
 
   const weeks = new Map();
   const bests = new Map();

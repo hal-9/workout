@@ -1,5 +1,6 @@
 import { applyProposals, deloadWeek, evaluatePlan, unavailableKey } from 'shared/progression';
 import { equipmentKey } from 'shared/equipment';
+import { activePlan, NOT_LIGHT } from './sessionExercises.js';
 
 const HISTORY_LIMIT = 8; // reicht für after_success bis 8
 const TZ = 'Europe/Berlin'; // Wochengrenze wie im Scheduler
@@ -22,17 +23,12 @@ export function nextMondayKey(nowMs = Date.now()) {
   return today.toISOString().slice(0, 10);
 }
 
-function activePlanRow(db, userId) {
-  return db
-    .prepare('SELECT id, name, created_at, json_payload FROM plans WHERE user_id = ? AND active = 1')
-    .get(userId);
-}
-
 // Letzte beendete Sessions mit Sätzen, älteste zuerst — über alle Plan-
 // Versionen (Übungs-Id ist stabil), damit ein Plan-Edit oder ein übernommener
 // Vorschlag die Serie nicht zurücksetzt. Ob eine Session zum aktuellen Ziel
 // passt, entscheidet `sessionQualifies` gegen den aktuellen Plan. Leichte
-// Versionen zählen nicht.
+// Versionen zählen nicht. Eigene Abfrage statt finishedSessions: die Progression
+// braucht set_type (Aufwärmsätze zählen nicht), die Rekorde bisher nicht.
 function recentSessions(db, userId) {
   const rows = db
     .prepare(
@@ -42,7 +38,7 @@ function recentSessions(db, userId) {
        FROM sessions s
        JOIN set_logs sl ON sl.session_id = s.id
        WHERE s.user_id = ? AND s.status = 'finished'
-         AND COALESCE(json_extract(s.adaptations_json, '$.light'), 0) = 0
+         AND ${NOT_LIGHT}
        ORDER BY s.finished_at ASC, s.id ASC, sl.set_number ASC`
     )
     .all(userId);
@@ -81,15 +77,9 @@ function unavailableSet(db, userId) {
 }
 
 export function buildProposalsForUser(db, userId) {
-  const row = activePlanRow(db, userId);
+  const row = activePlan(db, userId);
   if (!row) return null;
-
-  let plan;
-  try {
-    plan = JSON.parse(row.json_payload);
-  } catch {
-    return null;
-  }
+  const { plan } = row;
 
   const sessions = recentSessions(db, userId);
   const planStartMs = Date.parse(`${row.created_at.replace(' ', 'T')}Z`);
@@ -116,10 +106,10 @@ export function buildProposalsForUser(db, userId) {
  * werden verschoben — sonst wäre die Zeile ein Platzhalter für nichts.
  */
 export function snoozeProposalsForUser(db, userId, exerciseIds) {
-  const row = activePlanRow(db, userId);
+  const row = activePlan(db, userId);
   if (!row) return { error: 'no active plan' };
 
-  const plan = JSON.parse(row.json_payload);
+  const { plan } = row;
   const open = new Set(
     evaluatePlan(plan, recentSessions(db, userId), unavailableSet(db, userId)).map((p) => p.exercise_id)
   );
@@ -144,10 +134,10 @@ export function snoozeProposalsForUser(db, userId, exerciseIds) {
  * schickt nur, welche Übungen er übernehmen will.
  */
 export function applyProposalsForUser(db, userId, exerciseIds) {
-  const row = activePlanRow(db, userId);
+  const row = activePlan(db, userId);
   if (!row) return { error: 'no active plan' };
 
-  const plan = JSON.parse(row.json_payload);
+  const { plan } = row;
   const sessions = recentSessions(db, userId);
   const all = evaluatePlan(plan, sessions, unavailableSet(db, userId));
 
@@ -178,10 +168,10 @@ export function applyProposalsForUser(db, userId, exerciseIds) {
  * die Übung. Danach schlägt die Progression eine Wiederholung mehr vor.
  */
 export function markUnavailableForUser(db, userId, exerciseId) {
-  const row = activePlanRow(db, userId);
+  const row = activePlan(db, userId);
   if (!row) return { error: 'no active plan' };
 
-  const plan = JSON.parse(row.json_payload);
+  const { plan } = row;
   const unavailable = unavailableSet(db, userId);
   const proposal = evaluatePlan(plan, recentSessions(db, userId), unavailable).find(
     (p) => p.exercise_id === exerciseId && p.field === 'default_weight_kg'

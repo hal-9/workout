@@ -1,18 +1,12 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
+import { activePlan } from '../sessionExercises.js';
 
 function getActivePlan(db, userId) {
-  const row = db
-    .prepare('SELECT id, name, schema_version, json_payload, created_at FROM plans WHERE user_id = ? AND active = 1')
-    .get(userId);
-  if (!row) return null;
-  return {
-    id: row.id,
-    name: row.name,
-    schema_version: row.schema_version,
-    created_at: row.created_at,
-    ...JSON.parse(row.json_payload),
-  };
+  const active = activePlan(db, userId);
+  if (!active) return null;
+  const { plan, ...fields } = active;
+  return { ...fields, ...plan };
 }
 
 export function exportRouter(db) {

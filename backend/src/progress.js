@@ -1,15 +1,14 @@
 import { buildExerciseProgressList, groupLogsBySession } from 'shared/exerciseProgress';
 import { bodyweightAt } from 'shared/bandAssist';
 import { compareExposures, pickImprovementFacts } from 'shared/progressAnswers';
+import { activePlan, NOT_LIGHT } from './sessionExercises.js';
 
 export function buildProgressForUser(db, userId) {
-  const planRow = db
-    .prepare('SELECT id, name, created_at, json_payload FROM plans WHERE user_id = ? AND active = 1')
-    .get(userId);
+  const planRow = activePlan(db, userId);
 
   if (!planRow) return null;
 
-  const plan = JSON.parse(planRow.json_payload);
+  const { plan } = planRow;
   const rows = db
     .prepare(
       `SELECT s.id AS session_id, s.finished_at, sl.exercise_id,
@@ -47,14 +46,14 @@ const LOOKBACK_DAYS = 56; // Vergleich nur aus den letzten acht Wochen
  * ohne leichte Versionen) Satz für Satz vergleichen.
  */
 export function buildProgressSummaryForUser(db, userId) {
-  const planRow = db.prepare('SELECT json_payload FROM plans WHERE user_id = ? AND active = 1').get(userId);
+  const planRow = activePlan(db, userId);
   if (!planRow) return null;
-  const plan = JSON.parse(planRow.json_payload);
+  const { plan } = planRow;
 
   const lastTwo = db.prepare(
     `SELECT s.id, s.finished_at FROM sessions s
      WHERE s.user_id = ? AND s.status = 'finished'
-       AND COALESCE(json_extract(s.adaptations_json, '$.light'), 0) = 0
+       AND ${NOT_LIGHT}
        AND s.finished_at >= datetime('now', ?)
        AND EXISTS (SELECT 1 FROM set_logs sl WHERE sl.session_id = s.id AND sl.exercise_id = ?)
      ORDER BY s.finished_at DESC, s.id DESC

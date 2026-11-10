@@ -307,4 +307,52 @@ describe('sessions', () => {
       expect(res.body.already_finished).toBe(true);
     });
   });
+
+  describe('Status-Regeln der Schreib-Endpunkte', () => {
+    async function createSession() {
+      await request(app).post('/api/plan').set('Cookie', cookie).send(plan());
+      const res = await request(app).post('/api/sessions').set('Cookie', cookie).send({ day_key: 'push' });
+      return res.body.session_id;
+    }
+
+    it('adaptations/readiness auf beendeter Session -> 409', async () => {
+      const sessionId = await createSession();
+      await request(app).post(`/api/sessions/${sessionId}/finish`).set('Cookie', cookie);
+
+      for (const [path, body] of [['adaptations', { light: true }], ['readiness', { energy: 3, soreness: 3 }]]) {
+        const res = await request(app).post(`/api/sessions/${sessionId}/${path}`).set('Cookie', cookie).send(body);
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({ error: 'session finished' });
+      }
+    });
+
+    it('finish auf verworfener Session -> 409, fremde Session -> 404', async () => {
+      const sessionId = await createSession();
+      await request(app).post(`/api/sessions/${sessionId}/discard`).set('Cookie', cookie);
+
+      const res = await request(app).post(`/api/sessions/${sessionId}/finish`).set('Cookie', cookie);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: 'session finished' });
+
+      const foreign = await request(app)
+        .post(`/api/sessions/${sessionId}/finish`)
+        .set('Cookie', await loginPartner(app));
+      expect(foreign.status).toBe(404);
+      expect(foreign.body).toEqual({ error: 'not found' });
+    });
+
+    it('beendete Session darf verworfen werden, Summary bleibt für Fremde 404', async () => {
+      const sessionId = await createSession();
+      await request(app).post(`/api/sessions/${sessionId}/finish`).set('Cookie', cookie);
+
+      const summary = await request(app)
+        .get(`/api/sessions/${sessionId}/summary`)
+        .set('Cookie', await loginPartner(app));
+      expect(summary.status).toBe(404);
+
+      const res = await request(app).post(`/api/sessions/${sessionId}/discard`).set('Cookie', cookie);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ ok: true });
+    });
+  });
 });

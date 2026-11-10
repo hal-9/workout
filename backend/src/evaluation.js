@@ -2,8 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { formatDuration } from 'shared/duration';
 import { bestsForExercise, detectNewRecords, sessionMetrics } from 'shared/records';
-import { parseAdaptations, sessionExerciseMeta } from './sessionExercises.js';
-import { previousSessionsForRecords } from './sessionHistory.js';
+import { finishedSessions, parseAdaptations, sessionExerciseMeta } from './sessionExercises.js';
 
 export const MODEL = 'gemini-3.5-flash-lite';
 // Denk-Tokens zählen gegen maxOutputTokens. 3.5 Flash-Lite denkt standardmäßig nur minimal —
@@ -244,7 +243,7 @@ export function buildAggregate(db, session, plan) {
   const day = plan.days.find((d) => d.key === session.day_key);
   const adaptations = parseAdaptations(session.adaptations_json);
 
-  const allPrevious = previousSessionsForRecords(db, session.user_id, session.id);
+  const allPrevious = finishedSessions(db, session.user_id).filter((s) => s.session_id !== session.id);
 
   // Getauschte Übungen (dieser und früherer Sessions) brauchen Namen im Prompt.
   const exerciseMeta = sessionExerciseMeta(day, adaptations);

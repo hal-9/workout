@@ -1,5 +1,6 @@
 import { pushEnabled, sendPush, usersWithCategory } from './push.js';
 import { wrappedStatus } from './wrapped.js';
+import { activePlan } from './sessionExercises.js';
 
 // Geplante Pushes ohne externe Cron-Infrastruktur: stündlich prüfen, ob eine
 // Sendung fällig ist. push_log (kind, period_key) verhindert Doppel-Versand
@@ -41,14 +42,9 @@ async function sendWeeklyRecap(db, sundayDate) {
   // Wochenzählung ab Montag 00:00 UTC — weicht von Berlin um 1–2 Randstunden ab, bewusst akzeptiert.
   const from = `${shiftDate(sundayDate, -6)} 00:00:00`;
   for (const userId of usersWithCategory(db, 'weekly')) {
-    const plan = db.prepare('SELECT json_payload FROM plans WHERE user_id = ? AND active = 1').get(userId);
-    if (!plan) continue;
-    let total = 0;
-    try {
-      total = JSON.parse(plan.json_payload).days?.length ?? 0;
-    } catch {
-      continue;
-    }
+    const active = activePlan(db, userId);
+    if (!active) continue;
+    const total = active.plan.days?.length ?? 0;
     const row = db
       .prepare(
         `SELECT COUNT(*) AS n FROM sessions

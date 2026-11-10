@@ -1,7 +1,13 @@
-// Übungen einer Session = Übungen des Plan-Tags + Übungen, die im Workout
+import { isCooldown } from 'shared/exerciseProgress';
+
+// Inhalt einer Session = Übungen des Plan-Tags + Übungen, die im Workout
 // getauscht wurden (`sessions.adaptations_json.replaced`). Getauschte Übungen
 // loggen unter ihrer eigenen Id, deshalb kennt der Plan sie nicht — Name,
 // Typ und Zonen müssen aus der Session selbst kommen.
+
+// Leichte Versionen zählen nicht für Vorgaben und Vergleiche. Spalte ohne
+// Tabellen-Alias: nur `sessions` hat adaptations_json.
+export const NOT_LIGHT = "COALESCE(json_extract(adaptations_json, '$.light'), 0) = 0";
 
 export function parseAdaptations(json) {
   if (!json) return null;
@@ -12,7 +18,7 @@ export function parseAdaptations(json) {
   }
 }
 
-export function replacedExercises(adaptations) {
+function replacedExercises(adaptations) {
   return (adaptations?.replaced ?? []).map((entry) => entry?.exercise).filter(Boolean);
 }
 
@@ -25,8 +31,33 @@ export function sessionExerciseMeta(day, adaptations) {
   return meta;
 }
 
-/** Alle getauschten Übungen eines Nutzers über seine Sessions (für Statistik/Baum). */
-export function replacedExercisesForUser(db, userId) {
+/**
+ * Tag aus dem Plan-Snapshot der Session (die Plan-Version, mit der sie gestartet
+ * wurde) und ihre Übungen inkl. getauschter.
+ */
+export function sessionContents(db, session) {
+  const planRow = db.prepare('SELECT json_payload FROM plans WHERE id = ?').get(session.plan_id);
+  const days = planRow ? JSON.parse(planRow.json_payload).days : [];
+  const day = days.find((d) => d.key === session.day_key);
+  return { day, exercises: sessionExerciseMeta(day, parseAdaptations(session.adaptations_json)) };
+}
+
+/** Aktive Plan-Version: Zeilen-Felder + geparster Plan (`plan`), oder null. */
+export function activePlan(db, userId) {
+  const row = db
+    .prepare('SELECT id, name, schema_version, created_at, json_payload FROM plans WHERE user_id = ? AND active = 1')
+    .get(userId);
+  if (!row) return null;
+  const { json_payload, ...fields } = row;
+  try {
+    return { ...fields, plan: JSON.parse(json_payload) };
+  } catch {
+    return null;
+  }
+}
+
+// Alle getauschten Übungen eines Nutzers über seine Sessions.
+function replacedExercisesForUser(db, userId) {
   const rows = db
     .prepare(
       `SELECT adaptations_json FROM sessions
@@ -40,4 +71,81 @@ export function replacedExercisesForUser(db, userId) {
     }
   }
   return out;
+}
+
+// Übungs-Metadaten aus allen Plan-Versionen des Nutzers, damit auch ältere Sessions
+// noch eine Muskelgruppe und einen Typ haben. Der aktive Plan gewinnt. Im Workout
+// getauschte Übungen kommen aus den Sessions selbst (kein Plan kennt sie).
+export function exerciseMetaForUser(db, userId) {
+  const rows = db
+    .prepare('SELECT json_payload FROM plans WHERE user_id = ? ORDER BY active ASC, id ASC')
+    .all(userId);
+
+  const meta = new Map();
+  for (const [id, exercise] of replacedExercisesForUser(db, userId)) {
+    if (!isCooldown(exercise)) meta.set(id, exercise);
+  }
+  for (const row of rows) {
+    let plan;
+    try {
+      plan = JSON.parse(row.json_payload);
+    } catch {
+      continue;
+    }
+    for (const day of plan.days ?? []) {
+      for (const ex of day.exercises ?? []) {
+        if (isCooldown(ex)) continue;
+        meta.set(ex.id, ex);
+      }
+    }
+  }
+  return meta;
+}
+
+/**
+ * Alle beendeten Sessions eines Nutzers mit Sätzen pro Übung, älteste zuerst —
+ * das Format, das shared/records (bestsForExercise, detectNewRecords) erwartet.
+ * Ohne set_type: Aufwärmsätze zählen hier (wie bisher) in die Bestwerte.
+ */
+export function finishedSessions(db, userId) {
+  const rows = db
+    .prepare(
+      `SELECT s.id AS session_id, s.day_key, s.finished_at,
+              sl.exercise_id, sl.set_number, sl.reps, sl.weight_kg, sl.duration_s
+       FROM sessions s
+       JOIN set_logs sl ON sl.session_id = s.id
+       WHERE s.user_id = ? AND s.status = 'finished'
+       ORDER BY s.finished_at ASC, s.id ASC, sl.set_number ASC`
+    )
+    .all(userId);
+
+  const sessions = new Map();
+  for (const row of rows) {
+    if (!sessions.has(row.session_id)) {
+      sessions.set(row.session_id, {
+        session_id: row.session_id,
+        day_key: row.day_key,
+        finished_at: row.finished_at,
+        setsByExercise: new Map(),
+      });
+    }
+    const bucket = sessions.get(row.session_id).setsByExercise;
+    if (!bucket.has(row.exercise_id)) bucket.set(row.exercise_id, []);
+    bucket.get(row.exercise_id).push({
+      set_number: row.set_number,
+      reps: row.reps,
+      weight_kg: row.weight_kg,
+      duration_s: row.duration_s,
+    });
+  }
+  return [...sessions.values()];
+}
+
+// UTC-Montag der Woche eines SQL-Timestamps ('YYYY-MM-DD HH:MM:SS').
+// Konvention M20/M19: Wochen- und Monatsgrenzen serverseitig in UTC,
+// wie finished_at selbst (Abweichung zur lokalen Woche max. Randstunden).
+export function utcMondayOf(sqlTs) {
+  const d = new Date(sqlTs.replace(' ', 'T') + 'Z');
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
 }

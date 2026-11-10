@@ -5,16 +5,7 @@ import { detectNewRecords } from 'shared/records';
 import { MODEL, runEvaluation } from '../evaluation.js';
 import { notifyFriendsOfFinish } from '../push.js';
 import { exerciseSchema } from 'shared';
-import { parseAdaptations, sessionExerciseMeta } from '../sessionExercises.js';
-import { previousSessionsForRecords } from '../sessionHistory.js';
-
-function getActivePlan(db, userId) {
-  const row = db
-    .prepare('SELECT id, json_payload FROM plans WHERE user_id = ? AND active = 1')
-    .get(userId);
-  if (!row) return null;
-  return { id: row.id, ...JSON.parse(row.json_payload) };
-}
+import { activePlan, finishedSessions, parseAdaptations, sessionContents } from '../sessionExercises.js';
 
 function setLogsForSession(db, sessionId) {
   return db
@@ -167,6 +158,25 @@ const readinessSchema = z.object({
   time_available_min: z.number().int().min(15).max(180).optional(),
 });
 
+// Eigene Session des Nutzers laden. Antwortet selbst mit 404 und liefert dann null.
+function ownSession(db, req, res) {
+  const session = db
+    .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user.id);
+  if (!session) res.status(404).json({ error: 'not found' });
+  return session ?? null;
+}
+
+// Wie ownSession, aber nur laufende Sessions — sonst 409.
+function activeSession(db, req, res) {
+  const session = ownSession(db, req, res);
+  if (session && session.status !== 'active') {
+    res.status(409).json({ error: 'session finished' });
+    return null;
+  }
+  return session;
+}
+
 function groupSetsByExercise(logs) {
   const byExercise = new Map();
   for (const log of logs) {
@@ -268,18 +278,10 @@ export function sessionsRouter(db) {
   });
 
   router.get('/sessions/:id/summary', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
+    const session = ownSession(db, req, res);
+    if (!session) return;
 
-    if (!session) {
-      return res.status(404).json({ error: 'not found' });
-    }
-
-    const planRow = db.prepare('SELECT json_payload FROM plans WHERE id = ?').get(session.plan_id);
-    const days = planRow ? JSON.parse(planRow.json_payload).days : [];
-    const day = days.find((d) => d.key === session.day_key);
-    const exerciseMeta = sessionExerciseMeta(day, parseAdaptations(session.adaptations_json));
+    const { day, exercises: exerciseMeta } = sessionContents(db, session);
     const exerciseNames = new Map([...exerciseMeta].map(([id, e]) => [id, e.name]));
 
     const logs = setLogsForSession(db, session.id);
@@ -306,11 +308,11 @@ export function sessionsRouter(db) {
   router.post('/sessions', (req, res) => {
     const { day_key } = req.body || {};
 
-    const plan = getActivePlan(db, req.user.id);
-    if (!plan) {
+    const active = activePlan(db, req.user.id);
+    if (!active) {
       return res.status(409).json({ error: 'no active plan' });
     }
-    if (!plan.days.some((d) => d.key === day_key)) {
+    if (!active.plan.days.some((d) => d.key === day_key)) {
       return res.status(422).json({ error: 'unknown day_key' });
     }
 
@@ -341,7 +343,7 @@ export function sessionsRouter(db) {
         .prepare(
           'INSERT INTO sessions (user_id, plan_id, day_key) VALUES (?, ?, ?)'
         )
-        .run(req.user.id, plan.id, day_key);
+        .run(req.user.id, active.id, day_key);
       return info.lastInsertRowid;
     })();
 
@@ -349,16 +351,8 @@ export function sessionsRouter(db) {
   });
 
   router.post('/sessions/:id/sets', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) {
-      return res.status(404).json({ error: 'not found' });
-    }
-    if (session.status !== 'active') {
-      return res.status(409).json({ error: 'session finished' });
-    }
+    const session = activeSession(db, req, res);
+    if (!session) return;
 
     const result = setSchema.safeParse(req.body);
     if (!result.success) {
@@ -380,16 +374,8 @@ export function sessionsRouter(db) {
   });
 
   router.delete('/sessions/:id/sets', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) {
-      return res.status(404).json({ error: 'not found' });
-    }
-    if (session.status !== 'active') {
-      return res.status(409).json({ error: 'session finished' });
-    }
+    const session = activeSession(db, req, res);
+    if (!session) return;
 
     const result = setKeySchema.safeParse(req.body);
     if (!result.success) {
@@ -405,16 +391,8 @@ export function sessionsRouter(db) {
   });
 
   router.post('/sessions/:id/rpe', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) {
-      return res.status(404).json({ error: 'not found' });
-    }
-    if (session.status !== 'active') {
-      return res.status(409).json({ error: 'session finished' });
-    }
+    const session = activeSession(db, req, res);
+    if (!session) return;
 
     const result = rpeSchema.safeParse(req.body);
     if (!result.success) {
@@ -441,16 +419,8 @@ export function sessionsRouter(db) {
 
   // Notiz wird schon während der Session gespeichert, damit ein Reload sie nicht verliert.
   router.post('/sessions/:id/note', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) {
-      return res.status(404).json({ error: 'not found' });
-    }
-    if (session.status !== 'active') {
-      return res.status(409).json({ error: 'session finished' });
-    }
+    const session = activeSession(db, req, res);
+    if (!session) return;
 
     const result = noteSchema.safeParse(req.body);
     if (!result.success) {
@@ -463,12 +433,8 @@ export function sessionsRouter(db) {
   });
 
   router.post('/sessions/:id/adaptations', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) return res.status(404).json({ error: 'not found' });
-    if (session.status !== 'active') return res.status(409).json({ error: 'session finished' });
+    const session = activeSession(db, req, res);
+    if (!session) return;
 
     const parsed = adaptationsSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -483,12 +449,8 @@ export function sessionsRouter(db) {
   });
 
   router.post('/sessions/:id/readiness', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) return res.status(404).json({ error: 'not found' });
-    if (session.status !== 'active') return res.status(409).json({ error: 'session finished' });
+    const session = activeSession(db, req, res);
+    if (!session) return;
 
     const parsed = readinessSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -501,13 +463,8 @@ export function sessionsRouter(db) {
   });
 
   router.post('/sessions/:id/finish', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) {
-      return res.status(404).json({ error: 'not found' });
-    }
+    const session = ownSession(db, req, res);
+    if (!session) return;
     if (session.status === 'finished') {
       const logs = setLogsForSession(db, session.id);
       const currentSets = groupSetsByExercise(logs);
@@ -537,9 +494,10 @@ export function sessionsRouter(db) {
     const note = parsedFinish.data.note?.trim() || null;
 
     const logs = setLogsForSession(db, session.id);
-    const plan = getActivePlan(db, req.user.id);
+    // Plan-Snapshot + getauschte Übungen: auch ein Ersatz kann ein Rekord sein.
+    const { exercises } = sessionContents(db, session);
     // Vor dem Statuswechsel lesen, damit die aktuelle Session nicht mit sich selbst verglichen wird.
-    const previousSessions = previousSessionsForRecords(db, req.user.id, session.id);
+    const previousSessions = finishedSessions(db, req.user.id);
 
     db.transaction(() => {
       db.prepare(
@@ -566,19 +524,14 @@ export function sessionsRouter(db) {
       })),
     };
 
-    const new_records = plan ? detectNewRecords(plan, currentSets, previousSessions) : [];
+    const new_records = detectNewRecords({ days: [{ exercises: [...exercises.values()] }] }, currentSets, previousSessions);
 
     res.json({ session_id: session.id, summary, evaluation: logs.length > 0, new_records });
   });
 
   router.post('/sessions/:id/discard', (req, res) => {
-    const session = db
-      .prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?')
-      .get(req.params.id, req.user.id);
-
-    if (!session) {
-      return res.status(404).json({ error: 'not found' });
-    }
+    const session = ownSession(db, req, res);
+    if (!session) return;
     if (session.status === 'discarded') {
       return res.status(409).json({ error: 'already discarded' });
     }

@@ -1,6 +1,5 @@
-import { isCooldown } from 'shared/exerciseProgress';
 import { exerciseZones, ZONE_LABELS } from 'shared/muscles';
-import { replacedExercisesForUser } from './sessionExercises.js';
+import { exerciseMetaForUser, finishedSessions, utcMondayOf } from './sessionExercises.js';
 import { mergeBests, pickRecord, sessionMetrics, sessionTonnage } from 'shared/records';
 
 // Monats-Rückblick (Wrapped): reine Aggregation über finished-Sessions.
@@ -27,77 +26,10 @@ function monthRange(month) {
   return { from, to };
 }
 
-// Übungs-Metadaten aus allen Plan-Versionen (aktiver Plan gewinnt) — wie stats.js.
-function exerciseMetaForUser(db, userId) {
-  const rows = db
-    .prepare('SELECT json_payload FROM plans WHERE user_id = ? ORDER BY active ASC, id ASC')
-    .all(userId);
-  const meta = new Map();
-  for (const [id, exercise] of replacedExercisesForUser(db, userId)) {
-    if (!isCooldown(exercise)) meta.set(id, exercise);
-  }
-  for (const row of rows) {
-    let plan;
-    try {
-      plan = JSON.parse(row.json_payload);
-    } catch {
-      continue;
-    }
-    for (const day of plan.days ?? []) {
-      for (const ex of day.exercises ?? []) {
-        if (isCooldown(ex)) continue;
-        meta.set(ex.id, ex);
-      }
-    }
-  }
-  return meta;
-}
-
-function sessionsWithSets(db, userId, from, to) {
-  const params = [userId];
-  let clause = '';
-  if (from) {
-    clause = 'AND s.finished_at >= ? AND s.finished_at < ?';
-    params.push(from, to);
-  }
-  const rows = db
-    .prepare(
-      `SELECT s.id AS session_id, s.finished_at,
-              sl.exercise_id, sl.set_number, sl.reps, sl.weight_kg, sl.duration_s
-       FROM sessions s
-       JOIN set_logs sl ON sl.session_id = s.id
-       WHERE s.user_id = ? AND s.status = 'finished' ${clause}
-       ORDER BY s.finished_at ASC, sl.set_number ASC`
-    )
-    .all(...params);
-
-  const sessions = new Map();
-  for (const row of rows) {
-    if (!sessions.has(row.session_id)) {
-      sessions.set(row.session_id, { finished_at: row.finished_at, setsByExercise: new Map() });
-    }
-    const session = sessions.get(row.session_id);
-    if (!session.setsByExercise.has(row.exercise_id)) session.setsByExercise.set(row.exercise_id, []);
-    session.setsByExercise.get(row.exercise_id).push({
-      set_number: row.set_number,
-      reps: row.reps,
-      weight_kg: row.weight_kg,
-      duration_s: row.duration_s,
-    });
-  }
-  return [...sessions.values()];
-}
-
-function utcMondayOf(sqlTs) {
-  const d = new Date(sqlTs.replace(' ', 'T') + 'Z');
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
-}
-
 export function buildWrappedForUser(db, userId, month) {
   const meta = exerciseMetaForUser(db, userId);
   const { from, to } = monthRange(month);
-  const all = sessionsWithSets(db, userId, null, null);
+  const all = finishedSessions(db, userId);
 
   let tonnage = 0;
   let tonnagePrev = 0;
