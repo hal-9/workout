@@ -1433,13 +1433,7 @@ export default function Heute() {
           replacedFrom={replacedNames.get(focusExercise.id) ?? null}
           onLogCurrentSet={() => handleLogFocusSet(focusExercise)}
           onRemoveSet={(i) => toggleSet(focusExercise, i)}
-          onAdjustBigNumber={(delta, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'big', { delta })}
-          onAdjustWeight={(delta, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'weight_kg', { delta })}
-          onSetBigNumber={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'big', { value })}
-          onSetWeight={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'weight_kg', { value })}
-          onAdjustBand={(delta, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_count', { delta })}
-          onSetBand={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_count', { value })}
-          onSetBandKg={(value, i) => editSet(focusExercise, i ?? currentSetIndexFor(focusExercise.id), 'band_kg', { value })}
+          onEditSet={(i, field, change) => editSet(focusExercise, i, field, change)}
           bodyweightKg={isBandAssisted(focusExercise) ? bodyweightKg : null}
           onSaveBodyweight={saveBodyweight}
           onAddExtraSet={() => addExtraSet(focusExercise)}
