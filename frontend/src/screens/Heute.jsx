@@ -50,14 +50,7 @@ import Card from '../components/ui/Card.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import '../styles/heute.css';
 import LoadingScreen from '../components/ui/LoadingScreen.jsx';
-import {
-  startRestTimer,
-  remainingSeconds,
-  isRestTimerActive,
-  REST_DEFAULT_SECONDS,
-} from '../lib/restTimer.js';
-import { playRestEnd, playTick, unlockAudio } from '../lib/workoutSounds.js';
-import { timerPushWanted } from '../lib/push.js';
+import { useRestTimer } from '../lib/useRestTimer.js';
 
 // Vorgabe fürs Workout aus /history: `targets` (letztes Mal, ggf. mit
 // übernommenem Plan-Schritt), ältere Server liefern nur `prefill`.
@@ -166,8 +159,7 @@ export default function Heute() {
       window.removeEventListener('offline', goOffline);
     };
   }, []);
-  const [restTimerState, setRestTimerState] = useState(null);
-  const [restSeconds, setRestSeconds] = useState(0);
+  const rest = useRestTimer();
   const [focusExerciseId, setFocusExerciseId] = useState(null);
   const resumeAppliedRef = useRef(false);
 
@@ -178,14 +170,14 @@ export default function Heute() {
     resumeAppliedRef.current = true;
     const saved = loadResumeState(sessionId);
     if (!saved) return;
-    if (saved.rest) setRestTimerState(saved.rest);
+    if (saved.rest) rest.set(saved.rest);
     if (saved.focusExerciseId) setFocusExerciseId(saved.focusExerciseId);
   }, [sessionId]);
 
   useEffect(() => {
     if (!sessionId) return;
-    saveResumeState(sessionId, { focusExerciseId, rest: restTimerState });
-  }, [sessionId, focusExerciseId, restTimerState]);
+    saveResumeState(sessionId, { focusExerciseId, rest: rest.state });
+  }, [sessionId, focusExerciseId, rest.state]);
   const [finishPending, setFinishPending] = useState(false);
   const [discardConfirm, setDiscardConfirm] = useState(false);
   const [finishError, setFinishError] = useState(null);
@@ -345,41 +337,6 @@ export default function Heute() {
     return sessionPromiseRef.current;
   }
 
-  useEffect(() => {
-    if (!restTimerState || restTimerState.pausedAtMs) return;
-
-    const tick = () => {
-      const left = remainingSeconds(restTimerState);
-      setRestSeconds(left);
-      if (left <= 0) {
-        playRestEnd();
-        setRestTimerState(null);
-        return;
-      }
-      if (left <= 5) playTick();
-    };
-
-    tick();
-    const id = setInterval(tick, 500);
-    return () => clearInterval(id);
-  }, [restTimerState]);
-
-  // Pausen-Timer-Push: nur planen, wenn die App in den Hintergrund geht
-  // (Bildschirm sperren o. Ä.) — im Vordergrund übernimmt der lokale Ton.
-  useEffect(() => {
-    if (!timerPushWanted()) return undefined;
-    function onVisibility() {
-      if (document.visibilityState === 'hidden') {
-        const left = restTimerState && !restTimerState.pausedAtMs ? remainingSeconds(restTimerState) : 0;
-        if (left >= 5) api.post('/push/timer', { seconds: left }).catch(() => {});
-      } else {
-        api.delete('/push/timer').catch(() => {});
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [restTimerState]);
-
   // Fokus-Ansicht zeigt eine vorausgefüllte Zahl an — der State muss diesen Wert
   // tatsächlich tragen, sonst postet "Satz geschafft" einen leeren Wert.
   useEffect(() => {
@@ -429,9 +386,8 @@ export default function Heute() {
     }));
 
     if (nextLogged) {
-      unlockAudio();
       if (!sessionStartedAt) setSessionStartedAt(Date.now());
-      setRestTimerState(startRestTimer(REST_DEFAULT_SECONDS));
+      rest.start();
       setUndoStack((prev) => [...prev, { exerciseId: exercise.id, index }]);
     } else {
       const stillLogged = Object.entries(setsByExercise).some(([exId, rows]) =>
@@ -453,7 +409,7 @@ export default function Heute() {
     setSessionId(null);
     setSessionStartedAt(null);
     sessionPromiseRef.current = null;
-    setRestTimerState(null);
+    rest.skip();
     clearResumeState();
     setUndoStack([]);
     setRpeByExercise({});
@@ -639,7 +595,7 @@ export default function Heute() {
       queryClient.invalidateQueries({ queryKey: ['progression-proposals'] });
 
       clearTimeout(noteSaveRef.current);
-      setRestTimerState(null);
+      rest.skip();
       clearResumeState();
       const dayPlan = applyReplacements(plan?.days?.find((d) => d.key === dayKey), replaced);
       setCompletion({
@@ -1355,10 +1311,7 @@ export default function Heute() {
                         <Icon name="info" size={18} />
                       </button>
                       <button
-                        onClick={() => {
-                          unlockAudio();
-                          setRestTimerState(startRestTimer(ex.target_seconds ?? 30));
-                        }}
+                        onClick={() => rest.start(ex.target_seconds ?? 30)}
                         aria-label={`Halte-Timer für ${ex.name}`}
                         className="btn btn-secondary"
                         style={ROUND_ICON_BTN}
@@ -1475,11 +1428,7 @@ export default function Heute() {
           segments={segments}
           disabled={focusDisabled}
           elapsedLabel={<ElapsedTimer startedAt={sessionStartedAt} />}
-          restTimerActive={isRestTimerActive(restTimerState)}
-          restTimerState={restTimerState}
-          restSeconds={restSeconds}
-          onRestChange={setRestTimerState}
-          onRestSkip={() => setRestTimerState(null)}
+          rest={rest}
           onClose={() => setFocusExerciseId(null)}
           replacedFrom={replacedNames.get(focusExercise.id) ?? null}
           onLogCurrentSet={() => handleLogFocusSet(focusExercise)}
@@ -1496,10 +1445,6 @@ export default function Heute() {
           onAddExtraSet={() => addExtraSet(focusExercise)}
           onDeleteSet={(index) => deleteOpenSet(focusExercise, index)}
           onSwap={focusDisabled ? null : () => setSwapTarget(focusExercise)}
-          onStartRestTimer={() => {
-            unlockAudio();
-            setRestTimerState(startRestTimer(REST_DEFAULT_SECONDS));
-          }}
           onOpenMuscle={() => setMuscleExercise(focusExercise)}
           onOpenDetail={() => setDetailExercise(focusExercise)}
           onNext={() => {
@@ -1513,13 +1458,8 @@ export default function Heute() {
         />
       )}
 
-      {isRestTimerActive(restTimerState) && !focusExercise && (
-        <RestTimerBar
-          timerState={restTimerState}
-          seconds={restSeconds}
-          onSkip={() => setRestTimerState(null)}
-          onChange={setRestTimerState}
-        />
+      {rest.active && !focusExercise && (
+        <RestTimerBar timerState={rest.state} seconds={rest.seconds} onSkip={rest.skip} onChange={rest.set} />
       )}
 
       <Dialog open={switcherOpen} onClose={() => setSwitcherOpen(false)} title="Workout wechseln">

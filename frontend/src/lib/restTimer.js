@@ -38,3 +38,22 @@ export function resumeRestTimer(state) {
 export function isRestTimerActive(state) {
   return state && remainingSeconds(state) > 0;
 }
+
+/**
+ * Lässt einen Countdown laufen: `onTick(left)` sofort und danach alle
+ * `intervalMs`, `onDone()` genau einmal bei Ablauf. Gibt die Stopp-Funktion
+ * zurück. Pausierte Timer startet der Aufrufer gar nicht erst.
+ */
+export function runCountdown(state, { onTick, onDone }, intervalMs = 500) {
+  let id = null;
+  const tick = () => {
+    const left = remainingSeconds(state);
+    onTick(left);
+    if (left > 0) return true;
+    clearInterval(id);
+    onDone();
+    return false;
+  };
+  if (tick()) id = setInterval(tick, intervalMs);
+  return () => clearInterval(id);
+}

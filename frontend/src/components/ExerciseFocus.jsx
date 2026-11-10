@@ -9,6 +9,7 @@ import {
   pauseRestTimer,
   remainingSeconds,
   resumeRestTimer,
+  runCountdown,
   startRestTimer,
 } from '../lib/restTimer.js';
 import { equipmentLabel, splitExerciseName, stepForExercise } from '../lib/equipment.js';
@@ -124,11 +125,7 @@ export default function ExerciseFocus({
   segments,
   disabled,
   elapsedLabel,
-  restTimerActive,
-  restTimerState,
-  restSeconds,
-  onRestChange,
-  onRestSkip,
+  rest,
   replacedFrom,
   onClose,
   onLogCurrentSet,
@@ -144,7 +141,6 @@ export default function ExerciseFocus({
   onSaveBodyweight,
   onAddExtraSet,
   onDeleteSet,
-  onStartRestTimer,
   onOpenDetail,
   onSwap,
   onNext,
@@ -244,26 +240,22 @@ export default function ExerciseFocus({
   useEffect(() => {
     if (!holdTimerState) return;
 
-    const tick = () => {
-      const left = remainingSeconds(holdTimerState);
-      setHoldSecondsLeft(left);
-      if (left > 0) {
-        if (holdPhase === 'prep' || left <= 3) playTick();
-        return;
-      }
-      if (holdPhase === 'prep') {
-        setHoldPhase('hold');
-        setHoldTimerState(startRestTimer(holdSecondsRef.current));
-        return;
-      }
-      playRestEnd();
-      stopHold();
-      doLog();
-    };
-
-    tick();
-    const id = setInterval(tick, 500);
-    return () => clearInterval(id);
+    return runCountdown(holdTimerState, {
+      onTick: (left) => {
+        setHoldSecondsLeft(left);
+        if (left > 0 && (holdPhase === 'prep' || left <= 3)) playTick();
+      },
+      onDone: () => {
+        if (holdPhase === 'prep') {
+          setHoldPhase('hold');
+          setHoldTimerState(startRestTimer(holdSecondsRef.current));
+          return;
+        }
+        playRestEnd();
+        stopHold();
+        doLog();
+      },
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [holdTimerState, holdPhase]);
 
@@ -277,7 +269,7 @@ export default function ExerciseFocus({
   }, [holdPhase]);
 
   function handleStartHold(seconds) {
-    if (disabled || restTimerActive || holdPhase) return;
+    if (disabled || rest.active || holdPhase) return;
     holdSecondsRef.current = seconds;
     unlockAudio();
     acquireWakeLock();
@@ -295,7 +287,7 @@ export default function ExerciseFocus({
   }
 
   function handleLogSet() {
-    if (disabled || restTimerActive || holdPhase) return;
+    if (disabled || rest.active || holdPhase) return;
     doLog();
   }
 
@@ -472,7 +464,7 @@ export default function ExerciseFocus({
         .filter(Boolean)
         .join(' × ')
     : '';
-  const ctaMuted = restTimerActive || holdPhase === 'prep';
+  const ctaMuted = rest.active || holdPhase === 'prep';
 
   function selectDot(i) {
     if (rows[i].logged) {
@@ -818,13 +810,13 @@ export default function ExerciseFocus({
           gap: 14,
         }}
       >
-        {restTimerActive ? (
+        {rest.active ? (
           <RestPanel
-            timerState={restTimerState}
-            seconds={restSeconds}
+            timerState={rest.state}
+            seconds={rest.seconds}
             nextLabel={allLogged ? 'Übung erledigt' : `Danach: Satz ${nextRow.set_number}${sideSuffix(nextRow.set_number)} · ${nextSetPreview}`}
-            onChange={onRestChange}
-            onSkip={onRestSkip}
+            onChange={rest.set}
+            onSkip={rest.skip}
           />
         ) : reviewing ? (
           // Erledigten Satz ansehen: zurück zum offenen Satz bzw. Übung abschließen.
@@ -841,7 +833,7 @@ export default function ExerciseFocus({
           <button
             type="button"
             onClick={holdPhase ? handleFinishHold : canHoldTimer ? () => handleStartHold(holdSeconds) : handleLogSet}
-            disabled={disabled || restTimerActive || holdPhase === 'prep'}
+            disabled={disabled || rest.active || holdPhase === 'prep'}
             className={`btn btn-primary${justLogged ? ' set-logged-pulse' : ''}`}
             style={{
               ...primaryBtnStyle,
@@ -865,7 +857,7 @@ export default function ExerciseFocus({
             )}
           </button>
         )}
-        {!restTimerActive && (
+        {!rest.active && (
           <div style={{ display: 'flex', gap: 14 }}>
             {reviewing ? (
               <button
@@ -882,7 +874,7 @@ export default function ExerciseFocus({
                 Abbrechen
               </button>
             ) : (
-              <button type="button" onClick={onStartRestTimer} className="btn btn-secondary" style={pillStyle}>
+              <button type="button" onClick={() => rest.start()} className="btn btn-secondary" style={pillStyle}>
                 Pause {REST_DEFAULT_SECONDS} s
               </button>
             )}
