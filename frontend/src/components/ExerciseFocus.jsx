@@ -931,7 +931,8 @@ function RestPanel({ timerState, seconds, nextLabel, onChange, onSkip }) {
       >
         <span className="fx-ring" style={{ '--p': progress, opacity: paused ? 0.5 : 1 }} />
         <span style={{ fontSize: 36, fontWeight: 600, lineHeight: 1.05, letterSpacing: '-0.02em', color: ending ? 'var(--primary)' : 'var(--text)' }}>
-          <RollingValue text={String(left)} />
+          {/* Ohne Rollen: sonst läuft jede Sekunde der ganzen Pause eine Animation (Akku). */}
+          <RollingValue text={String(left)} animate={false} />
           <small style={{ marginLeft: 2, fontSize: 15, fontWeight: 500, letterSpacing: 0, color: 'var(--muted)' }}>s</small>
         </span>
       </button>
