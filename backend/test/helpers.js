@@ -27,7 +27,7 @@ export function setupTestApp() {
     db.prepare(
       `INSERT INTO users (name, email, password_digest, onboarded_at)
        VALUES (?, ?, ?, datetime('now'))`
-    ).run(u.name, u.email, bcrypt.hashSync(u.password, 12));
+    ).run(u.name, u.email, bcrypt.hashSync(u.password, 4));
   }
 
   // tuncay und partnerin sind befreundet, "fremde" ist es mit niemandem.
