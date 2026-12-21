@@ -1,0 +1,1653 @@
+{
+  "schema_version": 2,
+  "name": "Hybrid Athlete – Foundation",
+  "music_url": null,
+  "start_date": "2026-12-28",
+  "timezone": "Europe/Berlin",
+  "weeks": 12,
+  "days": [
+    {
+      "key": "kraft",
+      "name": "Ganzkörper A",
+      "weekday": "mon",
+      "focus": "Kraft und Stabilität",
+      "minutes": [
+        70,
+        80
+      ],
+      "exercises": [
+        {
+          "id": "gehen-a",
+          "name": "Aufwärmen auf dem Laufband",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 360,
+          "default_weight_kg": null,
+          "cue": "Beginne locker und steigere das Tempo allmählich.",
+          "video_query": "Aufwärmen auf dem Laufband Technik Ausführung",
+          "phase": "warmup",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "liegestuetz-a",
+          "name": "Erhöhte Liegestütze",
+          "muscle": "Brust Mitte",
+          "type": "bw",
+          "sets": 3,
+          "target_reps": "6-12",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Hände auf eine stabile Bank oder Griffe setzen. Halte den Körper gerade und wähle eine passende Höhe.",
+          "video_query": "Erhöhte Liegestütze Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "brust_mitte"
+            ],
+            "secondary": [
+              "trizeps",
+              "schultern_vorn",
+              "core_gerade"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": null,
+          "rule": "reps",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "goblet",
+          "name": "Goblet-Kniebeuge",
+          "muscle": "Quads · Gesäß Gross",
+          "type": "wt",
+          "sets": 3,
+          "target_reps": "10-15",
+          "target_seconds": null,
+          "default_weight_kg": 10,
+          "cue": "Halte eine Hantel vor der Brust. Knie folgen den Fußspitzen.",
+          "video_query": "Goblet-Kniebeuge Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "quads",
+              "gesaess_gross"
+            ],
+            "secondary": [
+              "adduktoren",
+              "core_gerade"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": "single",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "bank",
+          "name": "Kurzhantel-Bankdrücken",
+          "muscle": "Brust Mitte",
+          "type": "wt",
+          "sets": 3,
+          "target_reps": "8-12",
+          "target_seconds": null,
+          "default_weight_kg": 15,
+          "cue": "Schulterblätter stabil halten und die Hanteln kontrolliert absenken.",
+          "video_query": "Kurzhantel-Bankdrücken Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "brust_mitte"
+            ],
+            "secondary": [
+              "trizeps",
+              "schultern_vorn"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 150,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "rudern",
+          "name": "Einarmiges Kurzhantelrudern",
+          "muscle": "Rücken Lat · Rücken Oben",
+          "type": "wt",
+          "sets": 3,
+          "target_reps": "10-15",
+          "target_seconds": null,
+          "default_weight_kg": 15,
+          "cue": "Stütze dich auf der Bank ab und ziehe den Ellbogen zur Hüfte.",
+          "video_query": "Einarmiges Kurzhantelrudern Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "ruecken_lat",
+              "ruecken_oben"
+            ],
+            "secondary": [
+              "bizeps",
+              "unterarme"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "heben",
+          "name": "Rumänisches Kreuzheben mit Kurzhanteln",
+          "muscle": "Hamstrings · Gesäß Gross",
+          "type": "wt",
+          "sets": 3,
+          "target_reps": "10-15",
+          "target_seconds": null,
+          "default_weight_kg": 10,
+          "cue": "Schiebe die Hüfte zurück und führe die Hanteln nah am Bein.",
+          "video_query": "Rumänisches Kreuzheben mit Kurzhanteln Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "hamstrings",
+              "gesaess_gross"
+            ],
+            "secondary": [
+              "unterer_ruecken",
+              "unterarme"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 150,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "dead-bug",
+          "name": "Dead Bug",
+          "muscle": "Core Gerade",
+          "type": "bw",
+          "sets": 2,
+          "target_reps": "8-12",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Strecke Arm und gegenüberliegendes Bein aus. Halte den unteren Rücken stabil.",
+          "video_query": "Dead Bug Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "core_gerade"
+            ],
+            "secondary": [
+              "core_seitlich"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 60,
+          "load_unit": null,
+          "rule": "reps",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "tragen",
+          "name": "Beidseitiges Hanteltragen",
+          "muscle": "Unterarme",
+          "type": "time",
+          "sets": 3,
+          "target_reps": null,
+          "target_seconds": 30,
+          "default_weight_kg": null,
+          "cue": "Gehe mit zwei gleich schweren Hanteln aufrecht und ruhig.",
+          "video_query": "Beidseitiges Hanteltragen Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "unterarme"
+            ],
+            "secondary": [
+              "core_seitlich",
+              "ruecken_oben"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 75,
+          "load_unit": "per_hand",
+          "rule": "carry",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "steigung-a",
+          "name": "Gehen mit Steigung",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 900,
+          "default_weight_kg": null,
+          "cue": "Gehe zügig mit angenehmer Steigung. Du kannst noch ganze Sätze sprechen.",
+          "video_query": "Gehen mit Steigung Technik Ausführung",
+          "phase": "conditioning",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "brustdehnung-a",
+          "name": "Brustdehnung am Türrahmen",
+          "muscle": "Brust Mitte",
+          "type": "time",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 45,
+          "default_weight_kg": null,
+          "cue": "Drehe dich sanft vom abgestützten Unterarm weg.",
+          "video_query": "Brustdehnung am Türrahmen Technik Ausführung",
+          "phase": "cooldown",
+          "zones": {
+            "primary": [
+              "brust_mitte"
+            ],
+            "secondary": [
+              "schultern_vorn"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "hueftbeuger-a",
+          "name": "Hüftbeugerdehnung im Halbkniestand",
+          "muscle": "Quads",
+          "type": "time",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 45,
+          "default_weight_kg": null,
+          "cue": "Spanne das Gesäß der hinteren Seite an und schiebe das Becken leicht vor.",
+          "video_query": "Hüftbeugerdehnung im Halbkniestand Technik Ausführung",
+          "phase": "cooldown",
+          "zones": {
+            "primary": [
+              "quads"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        }
+      ]
+    },
+    {
+      "key": "ausdauer",
+      "name": "Ausdauer und Beweglichkeit",
+      "weekday": "tue",
+      "focus": "Grundlagenausdauer und Balance",
+      "minutes": [
+        50,
+        65
+      ],
+      "exercises": [
+        {
+          "id": "einlaufen",
+          "name": "Lockeres Gehen",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 300,
+          "default_weight_kg": null,
+          "cue": "Gehe locker und erhöhe das Tempo langsam.",
+          "video_query": "Lockeres Gehen Technik Ausführung",
+          "phase": "warmup",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "laufen",
+          "name": "Lauftraining mit Gehpausen",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 1800,
+          "default_weight_kg": null,
+          "cue": "Laufe im Gesprächstempo. Wiederhole die Stufe bei Bedarf.",
+          "video_query": "Lauftraining mit Gehpausen Technik Ausführung",
+          "phase": "conditioning",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "interval",
+          "alternative": null,
+          "interval": "lauf"
+        },
+        {
+          "id": "auslaufen",
+          "name": "Auslaufen",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 300,
+          "default_weight_kg": null,
+          "cue": "Reduziere langsam das Tempo.",
+          "video_query": "Auslaufen Technik Ausführung",
+          "phase": "cooldown",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "balance",
+          "name": "Einbeinstand",
+          "muscle": "Gesäß Seite",
+          "type": "time",
+          "sets": 2,
+          "target_reps": null,
+          "target_seconds": 30,
+          "default_weight_kg": null,
+          "cue": "Halte dich bei Bedarf leicht fest.",
+          "video_query": "Einbeinstand Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "gesaess_seite"
+            ],
+            "secondary": [
+              "waden_soleus",
+              "core_seitlich"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 45,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "rotation",
+          "name": "Brustwirbelsäulenrotation",
+          "muscle": "Rücken Oben",
+          "type": "bw",
+          "sets": 2,
+          "target_reps": "8",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Drehe den Brustkorb bei stabilem Becken.",
+          "video_query": "Brustwirbelsäulenrotation Technik Ausführung",
+          "phase": "mobility",
+          "zones": {
+            "primary": [
+              "ruecken_oben"
+            ],
+            "secondary": [
+              "core_seitlich"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 30,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "wand",
+          "name": "Wall Slides an der Wand",
+          "muscle": "Rücken Oben",
+          "type": "bw",
+          "sets": 2,
+          "target_reps": "10",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Schiebe die Arme hoch, ohne ins Hohlkreuz auszuweichen.",
+          "video_query": "Wall Slides an der Wand Technik Ausführung",
+          "phase": "mobility",
+          "zones": {
+            "primary": [
+              "ruecken_oben"
+            ],
+            "secondary": [
+              "schultern_hinten"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 30,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "knie-wand",
+          "name": "Sprunggelenkmobilisation",
+          "muscle": "Waden Soleus",
+          "type": "bw",
+          "sets": 2,
+          "target_reps": "10",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Führe das Knie über die Zehen und halte die Ferse unten.",
+          "video_query": "Sprunggelenkmobilisation Technik Ausführung",
+          "phase": "mobility",
+          "zones": {
+            "primary": [
+              "waden_soleus"
+            ],
+            "secondary": [
+              "waden_gastro"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 30,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "hueftbeuger-b",
+          "name": "Hüftbeugerdehnung im Halbkniestand",
+          "muscle": "Quads",
+          "type": "time",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 45,
+          "default_weight_kg": null,
+          "cue": "Spanne das Gesäß der hinteren Seite an und schiebe das Becken leicht vor.",
+          "video_query": "Hüftbeugerdehnung im Halbkniestand Technik Ausführung",
+          "phase": "cooldown",
+          "zones": {
+            "primary": [
+              "quads"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "brustdehnung-b",
+          "name": "Brustdehnung am Türrahmen",
+          "muscle": "Brust Mitte",
+          "type": "time",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 45,
+          "default_weight_kg": null,
+          "cue": "Drehe dich sanft vom abgestützten Unterarm weg.",
+          "video_query": "Brustdehnung am Türrahmen Technik Ausführung",
+          "phase": "cooldown",
+          "zones": {
+            "primary": [
+              "brust_mitte"
+            ],
+            "secondary": [
+              "schultern_vorn"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        }
+      ]
+    },
+    {
+      "key": "ruecken",
+      "name": "Ganzkörper B",
+      "weekday": "thu",
+      "focus": "Klimmzüge, Rücken und Schultergürtel",
+      "minutes": [
+        70,
+        85
+      ],
+      "exercises": [
+        {
+          "id": "gehen-b",
+          "name": "Aufwärmen auf dem Laufband",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 360,
+          "default_weight_kg": null,
+          "cue": "Beginne locker und steigere das Tempo allmählich.",
+          "video_query": "Aufwärmen auf dem Laufband Technik Ausführung",
+          "phase": "warmup",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "klimmzug-b",
+          "name": "Klimmzug mit Band",
+          "muscle": "Rücken Lat",
+          "type": "bw",
+          "sets": 3,
+          "target_reps": "4-8",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Wähle ausreichend Bandhilfe und ziehe ohne Schwung. Senke dich kontrolliert ab.",
+          "video_query": "Klimmzug mit Band Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "ruecken_lat"
+            ],
+            "secondary": [
+              "bizeps",
+              "unterarme",
+              "ruecken_oben"
+            ]
+          },
+          "equipment": "klimmzugstange",
+          "unilateral": false,
+          "band_assisted": true,
+          "rest_seconds": 150,
+          "load_unit": null,
+          "rule": "assistance",
+          "alternative": "bandzug",
+          "interval": null
+        },
+        {
+          "id": "ausfallschritt",
+          "name": "Ausfallschritte rückwärts",
+          "muscle": "Quads · Gesäß Gross",
+          "type": "bw",
+          "sets": 3,
+          "target_reps": "8-12",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Setze einen Fuß zurück und drücke dich über den vorderen Fuß hoch.",
+          "video_query": "Ausfallschritte rückwärts Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "quads",
+              "gesaess_gross"
+            ],
+            "secondary": [
+              "gesaess_seite"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": null,
+          "rule": "reps",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "druecken",
+          "name": "Kurzhantel-Schulterdrücken im Sitzen",
+          "muscle": "Schultern Vorn · Schultern Seite",
+          "type": "wt",
+          "sets": 3,
+          "target_reps": "8-12",
+          "target_seconds": null,
+          "default_weight_kg": 10,
+          "cue": "Stelle die Lehne aufrecht und halte die Rippen unten.",
+          "video_query": "Kurzhantel-Schulterdrücken im Sitzen Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "schultern_vorn",
+              "schultern_seite"
+            ],
+            "secondary": [
+              "trizeps"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "bankrudern",
+          "name": "Brustgestütztes Kurzhantelrudern",
+          "muscle": "Rücken Oben · Rücken Lat",
+          "type": "wt",
+          "sets": 3,
+          "target_reps": "10-15",
+          "target_seconds": null,
+          "default_weight_kg": 10,
+          "cue": "Lege die Brust an die schräge Lehne und ziehe die Ellbogen zurück.",
+          "video_query": "Brustgestütztes Kurzhantelrudern Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "ruecken_oben",
+              "ruecken_lat"
+            ],
+            "secondary": [
+              "bizeps",
+              "schultern_hinten"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "seitheben",
+          "name": "Seitheben mit Kurzhanteln",
+          "muscle": "Schultern Seite",
+          "type": "wt",
+          "sets": 3,
+          "target_reps": "12-20",
+          "target_seconds": null,
+          "default_weight_kg": 2.5,
+          "cue": "Hebe die Arme ohne Schwung bis etwa Schulterhöhe.",
+          "video_query": "Seitheben mit Kurzhanteln Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "schultern_seite"
+            ],
+            "secondary": [
+              "schultern_vorn"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 75,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "reverse",
+          "name": "Reverse Flys mit Kurzhanteln",
+          "muscle": "Schultern Hinten",
+          "type": "wt",
+          "sets": 2,
+          "target_reps": "12-20",
+          "target_seconds": null,
+          "default_weight_kg": 2.5,
+          "cue": "Öffne die Arme bei ruhigem Oberkörper.",
+          "video_query": "Reverse Flys mit Kurzhanteln Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "schultern_hinten"
+            ],
+            "secondary": [
+              "ruecken_oben"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 75,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "strecken",
+          "name": "Rückenstrecken an der Bank",
+          "muscle": "Unterer Rücken",
+          "type": "bw",
+          "sets": 2,
+          "target_reps": "10-15",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Bewege dich aus der Hüfte bis der Körper eine Linie bildet.",
+          "video_query": "Rückenstrecken an der Bank Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "unterer_ruecken"
+            ],
+            "secondary": [
+              "gesaess_gross",
+              "hamstrings"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 90,
+          "load_unit": null,
+          "rule": "reps",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "seitstuetz",
+          "name": "Seitstütz",
+          "muscle": "Core Seitlich",
+          "type": "time",
+          "sets": 2,
+          "target_reps": null,
+          "target_seconds": 20,
+          "default_weight_kg": null,
+          "cue": "Halte Schulter, Hüfte und Fuß in einer Linie.",
+          "video_query": "Seitstütz Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "core_seitlich"
+            ],
+            "secondary": [
+              "gesaess_seite"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 60,
+          "load_unit": null,
+          "rule": "hold",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "haengen",
+          "name": "Kontrolliertes Hängen",
+          "muscle": "Unterarme",
+          "type": "time",
+          "sets": 3,
+          "target_reps": null,
+          "target_seconds": 10,
+          "default_weight_kg": null,
+          "cue": "Halte die Schulter kontrolliert und entlaste dich bei Bedarf mit den Füßen.",
+          "video_query": "Kontrolliertes Hängen Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "unterarme"
+            ],
+            "secondary": [
+              "ruecken_lat"
+            ]
+          },
+          "equipment": "klimmzugstange",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 90,
+          "load_unit": null,
+          "rule": "hold",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "steigung-b",
+          "name": "Lockeres Gehen mit Steigung",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 600,
+          "default_weight_kg": null,
+          "cue": "Gehe zügig mit angenehmer Steigung. Du kannst noch ganze Sätze sprechen.",
+          "video_query": "Lockeres Gehen mit Steigung Technik Ausführung",
+          "phase": "conditioning",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        }
+      ]
+    },
+    {
+      "key": "athletik",
+      "name": "Ganzkörper C",
+      "weekday": "sat",
+      "focus": "Athletik, Gleichgewicht und Kondition",
+      "minutes": [
+        65,
+        85
+      ],
+      "exercises": [
+        {
+          "id": "dynamisch",
+          "name": "Dynamisches Aufwärmen",
+          "muscle": "Quads · Gesäß Gross",
+          "type": "time",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 480,
+          "default_weight_kg": null,
+          "cue": "Wechsle lockeres Marschieren, Armkreisen, Hüftbeugen und Kniebeugen ab.",
+          "video_query": "Dynamisches Aufwärmen Technik Ausführung",
+          "phase": "warmup",
+          "zones": {
+            "primary": [
+              "quads",
+              "gesaess_gross"
+            ],
+            "secondary": [
+              "schultern_vorn"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "fixed",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "aufstehen",
+          "name": "Zügiges Aufstehen von der Bank",
+          "muscle": "Quads · Gesäß Gross",
+          "type": "bw",
+          "sets": 3,
+          "target_reps": "6-8",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Stehe zügig auf und setze dich langsam. Beende den Satz bei Tempoverlust.",
+          "video_query": "Zügiges Aufstehen von der Bank Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "quads",
+              "gesaess_gross"
+            ],
+            "secondary": [
+              "hamstrings"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": null,
+          "rule": "power",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "liegestuetz-c",
+          "name": "Liegestütze mit Griffen oder erhöht",
+          "muscle": "Brust Mitte",
+          "type": "bw",
+          "sets": 3,
+          "target_reps": "5-12",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Hände auf eine stabile Bank oder Griffe setzen. Halte den Körper gerade und wähle eine passende Höhe.",
+          "video_query": "Liegestütze mit Griffen oder erhöht Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "brust_mitte"
+            ],
+            "secondary": [
+              "trizeps",
+              "schultern_vorn",
+              "core_gerade"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": null,
+          "rule": "reps",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "split",
+          "name": "Split Squats",
+          "muscle": "Quads · Gesäß Gross",
+          "type": "bw",
+          "sets": 3,
+          "target_reps": "8-12",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Senke die Hüfte im festen Ausfallschritt kontrolliert ab.",
+          "video_query": "Split Squats Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "quads",
+              "gesaess_gross"
+            ],
+            "secondary": [
+              "gesaess_seite"
+            ]
+          },
+          "equipment": "koerpergewicht",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": null,
+          "rule": "reps",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "klimmzug-c",
+          "name": "Klimmzug mit Band",
+          "muscle": "Rücken Lat",
+          "type": "bw",
+          "sets": 3,
+          "target_reps": "4-8",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Wähle ausreichend Bandhilfe und ziehe ohne Schwung. Senke dich kontrolliert ab.",
+          "video_query": "Klimmzug mit Band Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "ruecken_lat"
+            ],
+            "secondary": [
+              "bizeps",
+              "unterarme",
+              "ruecken_oben"
+            ]
+          },
+          "equipment": "klimmzugstange",
+          "unilateral": false,
+          "band_assisted": true,
+          "rest_seconds": 150,
+          "load_unit": null,
+          "rule": "assistance",
+          "alternative": "bandzug",
+          "interval": null
+        },
+        {
+          "id": "einbein",
+          "name": "Einbeiniges rumänisches Kreuzheben",
+          "muscle": "Hamstrings · Gesäß Gross",
+          "type": "wt",
+          "sets": 2,
+          "target_reps": "8-10",
+          "target_seconds": null,
+          "default_weight_kg": 5,
+          "cue": "Kippe aus der Hüfte nach vorn. Halte das Becken gerade.",
+          "video_query": "Einbeiniges rumänisches Kreuzheben Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "hamstrings",
+              "gesaess_gross"
+            ],
+            "secondary": [
+              "gesaess_seite",
+              "unterer_ruecken"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 120,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "hammer",
+          "name": "Hammer Curls",
+          "muscle": "Bizeps",
+          "type": "wt",
+          "sets": 2,
+          "target_reps": "10-15",
+          "target_seconds": null,
+          "default_weight_kg": 7.5,
+          "cue": "Handflächen zeigen zueinander, Ellbogen bleiben am Körper.",
+          "video_query": "Hammer Curls Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "bizeps"
+            ],
+            "secondary": [
+              "unterarme"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 75,
+          "load_unit": "per_hand",
+          "rule": "double",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "pallof",
+          "name": "Pallof Press mit Band",
+          "muscle": "Core Seitlich",
+          "type": "bw",
+          "sets": 2,
+          "target_reps": "10-12",
+          "target_seconds": null,
+          "default_weight_kg": null,
+          "cue": "Drücke das sicher verankerte Band nach vorn, ohne den Rumpf zu drehen.",
+          "video_query": "Pallof Press mit Band Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "core_seitlich"
+            ],
+            "secondary": [
+              "core_gerade"
+            ]
+          },
+          "equipment": "band",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 60,
+          "load_unit": null,
+          "rule": "reps",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "koffer",
+          "name": "Einseitiges Koffertragen",
+          "muscle": "Core Seitlich · Unterarme",
+          "type": "time",
+          "sets": 2,
+          "target_reps": null,
+          "target_seconds": 30,
+          "default_weight_kg": null,
+          "cue": "Trage eine Hantel seitlich und bleibe aufrecht.",
+          "video_query": "Einseitiges Koffertragen Technik Ausführung",
+          "phase": "main",
+          "zones": {
+            "primary": [
+              "core_seitlich",
+              "unterarme"
+            ],
+            "secondary": [
+              "gesaess_seite"
+            ]
+          },
+          "equipment": "kurzhantel",
+          "unilateral": true,
+          "band_assisted": false,
+          "rest_seconds": 60,
+          "load_unit": "single",
+          "rule": "carry",
+          "alternative": null,
+          "interval": null
+        },
+        {
+          "id": "intervalle",
+          "name": "Laufbandintervalle",
+          "muscle": "Quads · Waden Gastro",
+          "type": "cardio",
+          "sets": 1,
+          "target_reps": null,
+          "target_seconds": 900,
+          "default_weight_kg": null,
+          "cue": "Wechsle zügiges Gehen mit lockerem Gehen. Kein Sprint.",
+          "video_query": "Laufbandintervalle Technik Ausführung",
+          "phase": "conditioning",
+          "zones": {
+            "primary": [
+              "quads",
+              "waden_gastro"
+            ],
+            "secondary": [
+              "gesaess_gross"
+            ]
+          },
+          "equipment": "cardio",
+          "unilateral": false,
+          "band_assisted": false,
+          "rest_seconds": 0,
+          "load_unit": null,
+          "rule": "interval",
+          "alternative": null,
+          "interval": "samstag"
+        }
+      ]
+    }
+  ],
+  "short_day": {
+    "key": "ersatz",
+    "name": "Kurzprogramm",
+    "weekday": null,
+    "focus": "15–20 Minuten bei wenig Energie",
+    "minutes": [
+      15,
+      20
+    ],
+    "exercises": [
+      {
+        "id": "kurz-goblet",
+        "name": "Goblet-Kniebeuge",
+        "muscle": "Quads · Gesäß Gross",
+        "type": "wt",
+        "sets": 2,
+        "target_reps": "10",
+        "target_seconds": null,
+        "default_weight_kg": 10,
+        "cue": "Halte eine Hantel vor der Brust. Knie folgen den Fußspitzen.",
+        "video_query": "Goblet-Kniebeuge Technik Ausführung",
+        "phase": "main",
+        "zones": {
+          "primary": [
+            "quads",
+            "gesaess_gross"
+          ],
+          "secondary": [
+            "adduktoren",
+            "core_gerade"
+          ]
+        },
+        "equipment": "kurzhantel",
+        "unilateral": false,
+        "band_assisted": false,
+        "rest_seconds": 45,
+        "load_unit": "single",
+        "rule": "fixed",
+        "alternative": null,
+        "interval": null
+      },
+      {
+        "id": "kurz-liegestuetz-a",
+        "name": "Erhöhte Liegestütze",
+        "muscle": "Brust Mitte",
+        "type": "bw",
+        "sets": 2,
+        "target_reps": "8",
+        "target_seconds": null,
+        "default_weight_kg": null,
+        "cue": "Hände auf eine stabile Bank oder Griffe setzen. Halte den Körper gerade und wähle eine passende Höhe.",
+        "video_query": "Erhöhte Liegestütze Technik Ausführung",
+        "phase": "main",
+        "zones": {
+          "primary": [
+            "brust_mitte"
+          ],
+          "secondary": [
+            "trizeps",
+            "schultern_vorn",
+            "core_gerade"
+          ]
+        },
+        "equipment": "koerpergewicht",
+        "unilateral": false,
+        "band_assisted": false,
+        "rest_seconds": 45,
+        "load_unit": null,
+        "rule": "fixed",
+        "alternative": null,
+        "interval": null
+      },
+      {
+        "id": "kurz-rudern",
+        "name": "Einarmiges Kurzhantelrudern",
+        "muscle": "Rücken Lat · Rücken Oben",
+        "type": "wt",
+        "sets": 2,
+        "target_reps": "12",
+        "target_seconds": null,
+        "default_weight_kg": 15,
+        "cue": "Stütze dich auf der Bank ab und ziehe den Ellbogen zur Hüfte.",
+        "video_query": "Einarmiges Kurzhantelrudern Technik Ausführung",
+        "phase": "main",
+        "zones": {
+          "primary": [
+            "ruecken_lat",
+            "ruecken_oben"
+          ],
+          "secondary": [
+            "bizeps",
+            "unterarme"
+          ]
+        },
+        "equipment": "kurzhantel",
+        "unilateral": true,
+        "band_assisted": false,
+        "rest_seconds": 45,
+        "load_unit": "per_hand",
+        "rule": "fixed",
+        "alternative": null,
+        "interval": null
+      },
+      {
+        "id": "kurz-dead-bug",
+        "name": "Dead Bug",
+        "muscle": "Core Gerade",
+        "type": "bw",
+        "sets": 2,
+        "target_reps": "8",
+        "target_seconds": null,
+        "default_weight_kg": null,
+        "cue": "Strecke Arm und gegenüberliegendes Bein aus. Halte den unteren Rücken stabil.",
+        "video_query": "Dead Bug Technik Ausführung",
+        "phase": "main",
+        "zones": {
+          "primary": [
+            "core_gerade"
+          ],
+          "secondary": [
+            "core_seitlich"
+          ]
+        },
+        "equipment": "koerpergewicht",
+        "unilateral": true,
+        "band_assisted": false,
+        "rest_seconds": 45,
+        "load_unit": null,
+        "rule": "fixed",
+        "alternative": null,
+        "interval": null
+      },
+      {
+        "id": "kurz-gehen",
+        "name": "Zügiges Gehen",
+        "muscle": "Quads · Waden Gastro",
+        "type": "cardio",
+        "sets": 1,
+        "target_reps": null,
+        "target_seconds": 300,
+        "default_weight_kg": null,
+        "cue": "Gehe zügig mit angenehmer Steigung. Du kannst noch ganze Sätze sprechen.",
+        "video_query": "Zügiges Gehen Technik Ausführung",
+        "phase": "conditioning",
+        "zones": {
+          "primary": [
+            "quads",
+            "waden_gastro"
+          ],
+          "secondary": [
+            "gesaess_gross"
+          ]
+        },
+        "equipment": "cardio",
+        "unilateral": false,
+        "band_assisted": false,
+        "rest_seconds": 0,
+        "load_unit": null,
+        "rule": "fixed",
+        "alternative": null,
+        "interval": null
+      }
+    ]
+  },
+  "alternatives": [
+    {
+      "id": "bandzug",
+      "name": "Latziehen mit Band im Knien",
+      "muscle": "Rücken Lat",
+      "type": "bw",
+      "sets": 3,
+      "target_reps": "8-12",
+      "target_seconds": null,
+      "default_weight_kg": null,
+      "cue": "Befestige das Band sicher über Kopf und ziehe die Ellbogen zu den Rippen.",
+      "video_query": "Latziehen mit Band im Knien Technik Ausführung",
+      "phase": "main",
+      "zones": {
+        "primary": [
+          "ruecken_lat"
+        ],
+        "secondary": [
+          "bizeps",
+          "ruecken_oben"
+        ]
+      },
+      "equipment": "band",
+      "unilateral": false,
+      "band_assisted": false,
+      "rest_seconds": 120,
+      "load_unit": null,
+      "rule": "reps",
+      "alternative": null,
+      "interval": null
+    }
+  ],
+  "blocks": [
+    {
+      "first": 1,
+      "last": 2,
+      "rir": [
+        3,
+        4
+      ],
+      "set_cap": 2,
+      "review": false
+    },
+    {
+      "first": 3,
+      "last": 5,
+      "rir": [
+        2,
+        3
+      ],
+      "set_cap": null,
+      "review": false
+    },
+    {
+      "first": 6,
+      "last": 6,
+      "rir": [
+        2,
+        3
+      ],
+      "set_cap": null,
+      "review": true
+    },
+    {
+      "first": 7,
+      "last": 10,
+      "rir": [
+        1,
+        2
+      ],
+      "set_cap": null,
+      "review": false
+    },
+    {
+      "first": 11,
+      "last": 11,
+      "rir": [
+        1,
+        2
+      ],
+      "set_cap": null,
+      "review": false
+    },
+    {
+      "first": 12,
+      "last": 12,
+      "rir": [
+        2,
+        3
+      ],
+      "set_cap": null,
+      "review": true
+    }
+  ],
+  "intervals": {
+    "lauf": [
+      {
+        "through_week": 2,
+        "rounds": 5,
+        "work_seconds": 240,
+        "recovery_seconds": 120,
+        "max_work_seconds": 240,
+        "goal_meters": null
+      },
+      {
+        "through_week": 4,
+        "rounds": 4,
+        "work_seconds": 360,
+        "recovery_seconds": 90,
+        "max_work_seconds": 360,
+        "goal_meters": null
+      },
+      {
+        "through_week": 6,
+        "rounds": 3,
+        "work_seconds": 540,
+        "recovery_seconds": 60,
+        "max_work_seconds": 540,
+        "goal_meters": null
+      },
+      {
+        "through_week": 8,
+        "rounds": 1,
+        "work_seconds": 1200,
+        "recovery_seconds": 0,
+        "max_work_seconds": 1500,
+        "goal_meters": null
+      },
+      {
+        "through_week": 10,
+        "rounds": 1,
+        "work_seconds": 1500,
+        "recovery_seconds": 0,
+        "max_work_seconds": 2100,
+        "goal_meters": null
+      },
+      {
+        "through_week": 12,
+        "rounds": 1,
+        "work_seconds": 1800,
+        "recovery_seconds": 0,
+        "max_work_seconds": 2400,
+        "goal_meters": 5000
+      }
+    ],
+    "samstag": [
+      {
+        "through_week": 4,
+        "rounds": 5,
+        "work_seconds": 60,
+        "recovery_seconds": 120,
+        "max_work_seconds": 60,
+        "goal_meters": null
+      },
+      {
+        "through_week": 8,
+        "rounds": 6,
+        "work_seconds": 60,
+        "recovery_seconds": 120,
+        "max_work_seconds": 60,
+        "goal_meters": null
+      },
+      {
+        "through_week": 12,
+        "rounds": 5,
+        "work_seconds": 120,
+        "recovery_seconds": 120,
+        "max_work_seconds": 120,
+        "goal_meters": null
+      }
+    ]
+  },
+  "timed_targets": {
+    "tragen": {
+      "max_seconds": 45,
+      "weight_kg": 10
+    },
+    "koffer": {
+      "max_seconds": 45,
+      "weight_kg": 10
+    },
+    "seitstuetz": {
+      "max_seconds": 40,
+      "weight_kg": null
+    },
+    "haengen": {
+      "max_seconds": 30,
+      "weight_kg": null
+    },
+    "steigung-b": {
+      "max_seconds": 900,
+      "weight_kg": null
+    }
+  },
+  "checkpoints": [
+    4,
+    8,
+    12
+  ],
+  "dumbbells_kg": [
+    2.5,
+    5,
+    7.5,
+    10,
+    15
+  ]
+}
