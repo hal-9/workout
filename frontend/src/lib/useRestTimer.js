@@ -4,6 +4,19 @@ import { timerPushWanted } from './push.js';
 import { REST_DEFAULT_SECONDS, isRestTimerActive, remainingSeconds, runCountdown, startRestTimer } from './restTimer.js';
 import { playRestEnd, playTick, unlockAudio } from './workoutSounds.js';
 
+/** Live-Sekunden eines Timer-Zustands; rendert nur die aufrufende Komponente. */
+export function useCountdownSeconds(state) {
+  const [left, setLeft] = useState(() => remainingSeconds(state));
+  useEffect(() => {
+    if (!state || state.pausedAtMs) {
+      setLeft(remainingSeconds(state));
+      return undefined;
+    }
+    return runCountdown(state, { onTick: setLeft, onDone: () => setLeft(0) });
+  }, [state]);
+  return left;
+}
+
 /**
  * Der Pausen-Timer eines Workouts: Zustand, Sekunden-Tick, Töne (letzte 5 s
  * und Ende) und der Push, wenn die App währenddessen in den Hintergrund geht.
@@ -12,13 +25,11 @@ import { playRestEnd, playTick, unlockAudio } from './workoutSounds.js';
  */
 export function useRestTimer() {
   const [state, setState] = useState(null);
-  const [seconds, setSeconds] = useState(0);
 
   useEffect(() => {
     if (!state || state.pausedAtMs) return undefined;
     return runCountdown(state, {
       onTick: (left) => {
-        setSeconds(left);
         if (left > 0 && left <= 5) playTick();
       },
       onDone: () => {
@@ -46,7 +57,6 @@ export function useRestTimer() {
 
   return {
     state,
-    seconds,
     active: isRestTimerActive(state),
     set: setState,
     skip: () => setState(null),

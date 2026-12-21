@@ -14,8 +14,8 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.js',
       injectManifest: {
-        // .glb mit precachen, sonst fehlt das Muskel-Modell offline
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,glb}'],
+        // .glb nicht vorab laden (1 MB) — sw.js cached es beim ersten Ansehen.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
       },
       manifest: {
         name: 'LiLief-Workout',

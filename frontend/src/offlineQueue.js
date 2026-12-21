@@ -11,32 +11,45 @@ export function setQueueUser(id) {
   currentUserId = id ?? null;
 }
 
+// Eine Verbindung für alle Zugriffe; bei Fehler/Schließen wird neu geöffnet.
+let dbPromise = null;
 function openDb() {
-  return new Promise((resolve, reject) => {
+  dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => {
       req.result.createObjectStore(STORE_NAME, { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const reset = () => {
+        dbPromise = null;
+        db.close();
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      db.onversionchange = reset;
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error);
+    };
   });
+  return dbPromise;
 }
 
 async function withStore(mode, fn) {
   const db = await openDb();
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, mode);
-      let result;
-      Promise.resolve(fn(tx.objectStore(STORE_NAME))).then((r) => {
-        result = r;
-      });
-      tx.oncomplete = () => resolve(result);
-      tx.onerror = () => reject(tx.error);
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, mode);
+    let result;
+    Promise.resolve(fn(tx.objectStore(STORE_NAME))).then((r) => {
+      result = r;
     });
-  } finally {
-    db.close();
-  }
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 const request = (req) =>
@@ -83,6 +96,13 @@ export async function getQueuedSets() {
 /** Vom Server abgelehnte Änderungen — sichtbar statt still gelöscht. */
 export async function getFailedEntries() {
   return (await idbStore.getAll()).filter((e) => ownedBy(currentUserId)(e) && e.failed);
+}
+
+/** Offene und abgelehnte Einträge in einem Lesevorgang. */
+export async function getQueueCounts() {
+  const own = (await idbStore.getAll()).filter(ownedBy(currentUserId));
+  const failed = own.filter((e) => e.failed).length;
+  return { pending: own.length - failed, failed };
 }
 
 export async function discardFailedEntries() {
@@ -133,7 +153,7 @@ export function syncQueue(handlers = defaultHandlers, store = idbStore) {
  * Entfernen und nachträgliches Ändern: sofort senden; ohne Netz oder bei
  * Ablehnung in die Warteschlange — der Sync wiederholt Netzfehler und zeigt
  * Ablehnungen an, statt sie still zu verlieren.
- * `onSent` läuft nach jedem erfolgreichen Senden. Tests geben Speicher und
+ * `onSent({ sessionId, operation, payload })` läuft nach jedem erfolgreichen Senden. Tests geben Speicher und
  * Handler hinein.
  */
 export function createSetSync({ store = idbStore, handlers = defaultHandlers, onSent = () => {}, delayMs = 600 } = {}) {
@@ -148,7 +168,7 @@ export function createSetSync({ store = idbStore, handlers = defaultHandlers, on
       else await handlers.postSet(sessionId, payload);
       // Ältere Offline-Version desselben Satzes darf das nicht überschreiben.
       await store.remove(key);
-      onSent();
+      onSent({ sessionId, operation, payload });
       return true;
     } catch {
       await put(key, sessionId, operation, payload);

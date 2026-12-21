@@ -19,14 +19,23 @@ export function isSoundEnabled() {
 
 export function setSoundEnabled(enabled) {
   localStorage.setItem(STORAGE_KEY, String(enabled));
+  if (!enabled && audioCtx?.state === 'running') {
+    clearTimeout(suspendTimer);
+    audioCtx.suspend().catch(() => {});
+  }
 }
 
+// Muss in einer Nutzergeste laufen (iOS); danach sofort wieder schlafen legen,
+// der nächste Ton weckt den Context wieder.
 export function unlockAudio() {
+  if (!isSoundEnabled()) return;
   const ctx = getContext();
   if (!ctx) return;
   if (ctx.state === 'suspended') {
     ctx.resume().catch(() => {});
   }
+  clearTimeout(suspendTimer);
+  suspendTimer = setTimeout(() => ctx.suspend().catch(() => {}), 1500);
 }
 
 function playTone(frequency, durationMs, gain = 0.15) {

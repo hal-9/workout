@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
@@ -9,7 +9,6 @@ import { splitPhases } from '../lib/cooldown.js';
 import { bestsByExerciseId } from '../lib/records.js';
 import { summarizeSession } from '../lib/completion.js';
 import { deloadMessage } from '../lib/progressionView.js';
-import WorkoutCompleteOverlay from '../components/WorkoutCompleteOverlay.jsx';
 import ExerciseDetailSheet from '../components/ExerciseDetailSheet.jsx';
 import MuscleModal from '../components/MuscleModal.jsx';
 import { formatDuration } from 'shared/duration';
@@ -35,13 +34,11 @@ import {
 import { bodyweightAt, isBandAssisted } from 'shared/bandAssist';
 import ExerciseListCard, { buildCardSubline } from '../components/ExerciseListCard.jsx';
 import ExerciseFocus from '../components/ExerciseFocus.jsx';
-import ExerciseSwapSheet from '../components/ExerciseSwapSheet.jsx';
 import { applyReplacements, buildReplacement } from '../lib/exerciseSwap.js';
 import ElapsedTimer from '../components/ElapsedTimer.jsx';
 import RestTimerBar from '../components/RestTimerBar.jsx';
-import ReadinessDialog, { readinessAdaptations } from '../components/ReadinessDialog.jsx';
-import WrappedStory, { monthLabel } from '../components/WrappedStory.jsx';
-import ProgressionProposals from '../components/ProgressionProposals.jsx';
+import { readinessAdaptations } from '../lib/readiness.js';
+import { monthLabel } from '../lib/dates.js';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import TodayCta from '../components/TodayCta.jsx';
 import Dialog from '../components/ui/Dialog.jsx';
@@ -90,6 +87,13 @@ function weekdayName(key) {
   return WEEKDAY_NAMES[key] ?? WEEKDAY_LABELS[key];
 }
 
+// Overlays laden erst, wenn sie gebraucht werden.
+const WorkoutCompleteOverlay = lazy(() => import('../components/WorkoutCompleteOverlay.jsx'));
+const ExerciseSwapSheet = lazy(() => import('../components/ExerciseSwapSheet.jsx'));
+const ReadinessDialog = lazy(() => import('../components/ReadinessDialog.jsx'));
+const WrappedStory = lazy(() => import('../components/WrappedStory.jsx'));
+const ProgressionProposals = lazy(() => import('../components/ProgressionProposals.jsx'));
+
 export default function Heute() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -118,7 +122,10 @@ export default function Heute() {
   const { data: stats } = useQuery({ queryKey: ['stats'], queryFn: () => api.get('/stats'), retry: false });
   // Körpergewicht für die effektive Last bei Band-Übungen (Fokus-Ansicht).
   const { data: maxTests } = useQuery({ queryKey: ['max-tests'], queryFn: () => api.get('/max-tests'), retry: false });
-  const bodyweightKg = bodyweightAt((maxTests ?? []).filter((t) => t.kind === 'bodyweight'), new Date().toISOString());
+  const bodyweightKg = useMemo(
+    () => bodyweightAt((maxTests ?? []).filter((t) => t.kind === 'bodyweight'), new Date().toISOString()),
+    [maxTests]
+  );
   async function saveBodyweight(kg) {
     await api.post('/max-tests', { kind: 'bodyweight', value: kg });
     queryClient.invalidateQueries({ queryKey: ['max-tests'] });
@@ -198,7 +205,23 @@ export default function Heute() {
   // Satz-Änderungen zum Server (oder offline in die Warteschlange). Nach jedem
   // Senden den Offline-Cache der laufenden Session aktuell halten (Kaltstart ohne Netz).
   const setSync = useMemo(
-    () => createSetSync({ onSent: () => queryClient.invalidateQueries({ queryKey: ['sessions-recent'] }) }),
+    () =>
+      createSetSync({
+        // Kein Refetch pro Satz: den Cache der laufenden Session direkt nachziehen,
+        // damit ein Wiedereinstieg (Resume) den aktuellen Stand sieht.
+        onSent: (entry) =>
+          queryClient.setQueryData(['sessions-recent'], (old) => {
+            if (!old?.active || old.active.session_id !== entry.sessionId) return old;
+            return {
+              ...old,
+              active: {
+                ...old.active,
+                first_set_at: old.active.first_set_at ?? new Date().toISOString().slice(0, 19).replace('T', ' '),
+                set_logs: mergeQueuedSets(old.active.set_logs, [entry], entry.sessionId),
+              },
+            };
+          }),
+      }),
     [queryClient]
   );
   const setsRef = useRef({});
@@ -219,7 +242,7 @@ export default function Heute() {
   const noteSaveRef = useRef(null);
 
   // Wochen-Status: jüngste finished Session je day_key innerhalb der lokalen Kalenderwoche (Mo–So)
-  const doneThisWeek = doneInWeek(recent?.sessions, mondayStart());
+  const doneThisWeek = useMemo(() => doneInWeek(recent?.sessions, mondayStart()), [recent?.sessions]);
   // Wochen-Reihenfolge ggf. per Workout-Tausch überschrieben (localStorage, nur diese Woche)
   const orderedPlan = plan ? applyWeekOrder(plan) : plan;
   const projection = orderedPlan ? projectWeek(orderedPlan, doneThisWeek) : { days: [], nextKey: null, todayEntry: null, trainedToday: false };
@@ -308,7 +331,7 @@ export default function Heute() {
     return () => {
       cancelled = true;
     };
-  }, [dayKey, plan]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dayKey, plan?.plan_id ?? null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Lazy: Session entsteht erst beim ersten Satz-Haken bzw. explizit über „Nochmal starten"
   function ensureSession() {
@@ -1062,7 +1085,9 @@ export default function Heute() {
           </button>
           {proposalsOpen && (
             <div style={{ marginTop: 10 }}>
-              <ProgressionProposals proposals={progression.proposals.slice(0, 2)} deload={progression.deload} />
+              <Suspense fallback={null}>
+                <ProgressionProposals proposals={progression.proposals.slice(0, 2)} deload={progression.deload} />
+              </Suspense>
             </div>
           )}
         </div>
@@ -1446,7 +1471,7 @@ export default function Heute() {
       )}
 
       {rest.active && !focusExercise && (
-        <RestTimerBar timerState={rest.state} seconds={rest.seconds} onSkip={rest.skip} onChange={rest.set} />
+        <RestTimerBar timerState={rest.state} onSkip={rest.skip} onChange={rest.set} />
       )}
 
       <Dialog open={switcherOpen} onClose={() => setSwitcherOpen(false)} title="Workout wechseln">
@@ -1534,16 +1559,17 @@ export default function Heute() {
         )}
       </Dialog>
 
-      <ReadinessDialog
-        open={readinessOpen}
-        onClose={() => setReadinessOpen(false)}
-        onSubmit={handleReadiness}
-      />
+      {readinessOpen && (
+        <Suspense fallback={null}>
+          <ReadinessDialog open onClose={() => setReadinessOpen(false)} onSubmit={handleReadiness} />
+        </Suspense>
+      )}
       {muscleExercise && (
         <MuscleModal exercise={muscleExercise} onClose={() => setMuscleExercise(null)} />
       )}
 
       {swapTarget && (
+        <Suspense fallback={null}>
         <ExerciseSwapSheet
           exercise={swapTarget}
           originalName={replacedNames.get(swapTarget.id) ?? null}
@@ -1553,6 +1579,7 @@ export default function Heute() {
           onRevert={replacedNames.has(swapTarget.id) ? () => revertSwap(swapTarget) : null}
           onClose={() => setSwapTarget(null)}
         />
+        </Suspense>
       )}
 
       {detailExercise && (
@@ -1564,16 +1591,20 @@ export default function Heute() {
       )}
 
       {wrappedOpen && wrappedLatest?.month && (
-        <WrappedStory month={wrappedLatest.month} onClose={() => setWrappedOpen(false)} />
+        <Suspense fallback={null}>
+          <WrappedStory month={wrappedLatest.month} onClose={() => setWrappedOpen(false)} />
+        </Suspense>
       )}
 
       {completion && (
-        <WorkoutCompleteOverlay
-          stats={completion.stats}
-          records={completion.records}
-          dayName={completion.day_name}
-          onDone={leaveCompletion}
-        />
+        <Suspense fallback={null}>
+          <WorkoutCompleteOverlay
+            stats={completion.stats}
+            records={completion.records}
+            dayName={completion.day_name}
+            onDone={leaveCompletion}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
-import { addDays, mondayStart, toSqlUtc } from '../lib/dates.js';
+import { addDays, mondayStart, monthLabel, toSqlUtc } from '../lib/dates.js';
 import { buildWeekRecap, groupSessionsByWeek } from '../lib/weekRecap.js';
 import {
   TREND_LABELS,
@@ -13,7 +13,7 @@ import {
 import ExerciseChart from '../components/ExerciseChart.jsx';
 import RecoveryMap from '../components/RecoveryMap.jsx';
 import TrainingTree from '../components/TrainingTree.jsx';
-import WrappedStory, { monthLabel } from '../components/WrappedStory.jsx';
+import WrappedStory from '../components/WrappedStory.jsx';
 import ProgressSummary, { deNum } from '../components/ProgressSummary.jsx';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import Button from '../components/ui/Button.jsx';
@@ -136,12 +136,6 @@ export default function Fortschritt() {
     onSuccess: (user) => queryClient.setQueryData(['me'], user),
   });
 
-  const { data: ownProgress } = useQuery({
-    queryKey: ['progress'],
-    queryFn: () => api.get('/progress'),
-    retry: false,
-    enabled: !viewPartner,
-  });
   const { data: partnerData } = useQuery({
     queryKey: ['partner-progress', selectedUserId],
     queryFn: () => api.get(`/partner/progress?user_id=${selectedUserId}`),
@@ -188,18 +182,7 @@ export default function Fortschritt() {
     retry: false,
     enabled: !viewPartner,
   });
-  // Erholungs-Karte braucht nur die letzten Tage.
-  const heatmapFrom = mondayStart(1);
-  const { data: heatmapRange } = useQuery({
-    queryKey: ['sessions-recovery'],
-    queryFn: () =>
-      api.get(
-        `/sessions?from=${encodeURIComponent(toSqlUtc(heatmapFrom))}&to=${encodeURIComponent(toSqlUtc(addDays(mondayStart(0), 7)))}`
-      ),
-    enabled: !viewPartner,
-  });
-
-  const progress = viewPartner ? partnerData : ownProgress;
+  const progress = viewPartner ? partnerData : null;
   const highlights = progress?.highlights ?? [];
   const exercises = progress?.exercises ?? [];
   const moreExercises = exercisesBeyondHighlights(highlights, exercises);
@@ -379,7 +362,7 @@ export default function Fortschritt() {
             summaryError={summaryError}
             proposals={progression?.proposals ?? (progression === undefined ? null : [])}
           />
-          {heatmapRange && <RecoveryMap sessions={heatmapRange.sessions} />}
+          {recapRange && <RecoveryMap sessions={recapRange.sessions} />}
           {wrappedLatest?.available && (
             <button
               type="button"

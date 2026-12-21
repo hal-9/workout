@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
+import { monthLabel } from '../lib/dates.js';
 import { formatRecordValue } from '../lib/records.js';
 import TrainingTree from './TrainingTree.jsx';
 import { useScrollLock } from '../lib/scrollLock.js';
@@ -9,11 +10,6 @@ import '../styles/kal.css';
 const MuscleBody3D = lazy(() => import('./MuscleBody3D.jsx'));
 
 const BACK_ZONES = ['ruecken', 'unterer_ruecken', 'gesaess', 'hamstrings', 'waden', 'trizeps'];
-
-export function monthLabel(month) {
-  const d = new Date(`${month}-01T00:00:00Z`);
-  return d.toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-}
 
 const bigNumber = {
   fontFamily: 'var(--font-display)',

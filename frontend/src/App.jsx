@@ -9,15 +9,17 @@ import OfflineIndicator from './components/OfflineIndicator.jsx';
 import LoadingScreen from './components/ui/LoadingScreen.jsx';
 import { hideSplash } from './lib/splash.js';
 import { setQueueUser } from './offlineQueue.js';
-import Login from './screens/Login.jsx';
-import Register from './screens/Register.jsx';
-import Onboarding from './screens/Onboarding.jsx';
 import Heute from './screens/Heute.jsx';
-import Plan from './screens/Plan.jsx';
-import Fortschritt from './screens/Fortschritt.jsx';
-import Freunde from './screens/Freunde.jsx';
-import Kalender from './screens/Kalender.jsx';
-import Auswertung from './screens/Auswertung.jsx';
+
+// Nur Heute (der Gym-Screen) ist im Start-Bundle; der Rest lädt beim ersten Besuch.
+const Login = lazy(() => import('./screens/Login.jsx'));
+const Register = lazy(() => import('./screens/Register.jsx'));
+const Onboarding = lazy(() => import('./screens/Onboarding.jsx'));
+const Plan = lazy(() => import('./screens/Plan.jsx'));
+const Fortschritt = lazy(() => import('./screens/Fortschritt.jsx'));
+const Freunde = lazy(() => import('./screens/Freunde.jsx'));
+const Kalender = lazy(() => import('./screens/Kalender.jsx'));
+const Auswertung = lazy(() => import('./screens/Auswertung.jsx'));
 
 // Kalibrierseite für die Muskelzonen — nur im Dev-Server, nie im Build.
 const MuscleDev = import.meta.env.DEV ? lazy(() => import('./screens/MuscleDev.jsx')) : null;
@@ -61,7 +63,9 @@ function AuthGuard({ children }) {
   <>
     <Header />
     <OfflineIndicator />
-    <main className="app-shell">{children}</main>
+    <main className="app-shell">
+      <Suspense fallback={<LoadingScreen />}>{children}</Suspense>
+    </main>
     <BottomNav />
   </>
   );
@@ -93,6 +97,7 @@ export default function App() {
   }, [isLoading]);
 
   return (
+    <Suspense fallback={null}>
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/registrieren" element={<Register />} />
@@ -111,5 +116,6 @@ export default function App() {
       )}
       <Route path="*" element={<Navigate to="/heute" replace />} />
     </Routes>
+    </Suspense>
   );
 }

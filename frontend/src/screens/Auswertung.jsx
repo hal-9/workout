@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import ReactMarkdown from 'react-markdown';
 import { api } from '../api.js';
 import { formatDuration } from 'shared/duration';
 import { formatProposalChange, proposalReason } from '../lib/progressionView.js';
@@ -11,6 +10,9 @@ import Button from '../components/ui/Button.jsx';
 import Card from '../components/ui/Card.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import '../styles/kal.css';
+
+// Nur der Fallback für alte Auswertungen braucht den Markdown-Renderer.
+const ReactMarkdown = lazy(() => import('react-markdown'));
 
 const sectionTitle = { margin: '0 0 4px', fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em' };
 
@@ -191,7 +193,9 @@ export default function Auswertung() {
           ) : (
             // Auswertungen vor der strukturierten Version liegen nur als Markdown vor.
             <div className="kal-prose">
-              <ReactMarkdown>{evaluation.summary_md}</ReactMarkdown>
+              <Suspense fallback={null}>
+                <ReactMarkdown>{evaluation.summary_md}</ReactMarkdown>
+              </Suspense>
             </div>
           )}
         </div>

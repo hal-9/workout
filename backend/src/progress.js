@@ -16,7 +16,7 @@ export function buildProgressForUser(db, userId) {
        FROM sessions s
        JOIN set_logs sl ON sl.session_id = s.id
        WHERE s.user_id = ? AND s.plan_id = ? AND s.status = 'finished'
-       ORDER BY s.finished_at ASC`
+       ORDER BY s.finished_at ASC, s.id ASC`
     )
     .all(userId, planRow.id);
 

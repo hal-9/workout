@@ -2,13 +2,13 @@ import { describe, it, expect } from 'vitest';
 import { planSchema } from 'shared';
 import { EQUIPMENT_KEYS, LEAF_ZONES, MUSCLE_ZONES, PATTERN_KEYS, ZONE_CHILDREN } from 'shared/muscles';
 import {
-  demoSearchUrl,
   libraryEntries,
   libraryEntryToExercise,
   libraryGroups,
   muscleGroup,
   searchLibrary,
 } from '../../frontend/src/lib/exerciseLibrary.js';
+import { demoSearchUrl } from '../../frontend/src/lib/demoUrl.js';
 
 describe('muscleGroup', () => {
   it('ordnet die Muskel-Bezeichnungen der Templates zu', () => {

@@ -79,16 +79,23 @@ export function historyRouter(db) {
       )
       .all(req.user.id, day_key);
 
+    const setsBySession = new Map(recentSessionRows.map((s) => [s.id, []]));
+    if (recentSessionRows.length) {
+      const ids = recentSessionRows.map((s) => s.id);
+      const rows = db
+        .prepare(
+          `SELECT session_id, exercise_id, set_number, reps, weight_kg, duration_s, band_count, band_kg FROM set_logs
+           WHERE session_id IN (${ids.map(() => '?').join(',')}) ORDER BY exercise_id, set_number`
+        )
+        .all(...ids);
+      for (const { session_id, ...set } of rows) setsBySession.get(session_id).push(set);
+    }
+
     const recent_sessions = recentSessionRows.map((s) => ({
       session_id: s.id,
       started_at: s.started_at,
       day_key,
-      sets: db
-        .prepare(
-          `SELECT exercise_id, set_number, reps, weight_kg, duration_s, band_count, band_kg FROM set_logs
-           WHERE session_id = ? ORDER BY exercise_id, set_number`
-        )
-        .all(s.id),
+      sets: setsBySession.get(s.id),
     }));
 
     res.json({ prefill, targets, recent_sessions });

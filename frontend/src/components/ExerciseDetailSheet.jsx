@@ -1,5 +1,5 @@
 import { formatTargetLabel } from '../lib/exerciseCompare.js';
-import { demoSearchUrl } from '../lib/exerciseLibrary.js';
+import { demoSearchUrl } from '../lib/demoUrl.js';
 import { formatRecordValue, primaryBest } from '../lib/records.js';
 import { useState } from 'react';
 import { useScrollLock } from '../lib/scrollLock.js';

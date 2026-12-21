@@ -417,7 +417,6 @@ main {
   position: absolute;
   border-radius: 50%;
   filter: blur(16px);
-  will-change: transform;
 }
 
 .mesh i:nth-child(1) { width: 65%; height: 260%; left: -18%; top: -80%; background: var(--m1); animation: mesh-d1 4.2s ease-in-out infinite alternate; }
@@ -466,6 +465,14 @@ main {
   animation-play-state: running;
 }
 
+/* Eigene GPU-Ebene nur, solange wirklich animiert wird (sonst hält WebKit
+   dutzende Blur-Ebenen im Speicher). */
+.btn-primary:active:not(:disabled) .mesh i,
+.set-logged-pulse .mesh i,
+.mesh-stage i {
+  will-change: transform;
+}
+
 /* ---- Wortmarke: Verlauf in den Buchstaben ---- */
 
 .wordmark {
@@ -509,14 +516,15 @@ main {
    Boot, Workout-Abschluss und Rückblick. Der Auftritt ist immer derselbe:
    eine Hauptbutton-Pille in der Mitte, kurz gedrückt, dann wird sie zum Screen. */
 
+/* Vorgeweichte Radialverläufe statt filter: blur(56px) — keine vollflächigen Blur-Pässe. */
 .mesh-stage i {
-  filter: blur(56px);
+  filter: none;
 }
 
-.mesh-stage i:nth-child(1) { width: 95vmax; height: 95vmax; left: -45vmax; top: -30vmax; animation: stage-d1 9s ease-in-out infinite alternate; }
-.mesh-stage i:nth-child(2) { width: 80vmax; height: 80vmax; left: -5vw; top: 25vh; animation: stage-d2 11s ease-in-out infinite alternate; }
-.mesh-stage i:nth-child(3) { width: 75vmax; height: 75vmax; left: 35vw; top: 50vh; animation: stage-d3 10s ease-in-out infinite alternate; }
-.mesh-stage i:nth-child(4) { width: 55vmax; height: 55vmax; left: 50vw; top: -18vh; animation: stage-d4 8s ease-in-out infinite alternate; }
+.mesh-stage i:nth-child(1) { width: 95vmax; height: 95vmax; left: -45vmax; top: -30vmax; background: radial-gradient(circle, var(--m1) 0%, transparent 68%); animation: stage-d1 9s ease-in-out infinite alternate; }
+.mesh-stage i:nth-child(2) { width: 80vmax; height: 80vmax; left: -5vw; top: 25vh; background: radial-gradient(circle, var(--m2) 0%, transparent 68%); animation: stage-d2 11s ease-in-out infinite alternate; }
+.mesh-stage i:nth-child(3) { width: 75vmax; height: 75vmax; left: 35vw; top: 50vh; background: radial-gradient(circle, var(--m3) 0%, transparent 68%); animation: stage-d3 10s ease-in-out infinite alternate; }
+.mesh-stage i:nth-child(4) { width: 55vmax; height: 55vmax; left: 50vw; top: -18vh; background: radial-gradient(circle, var(--m4) 0%, transparent 68%); animation: stage-d4 8s ease-in-out infinite alternate; }
 
 @keyframes stage-d1 { to { transform: translate(22%, 14%) scale(1.15); } }
 @keyframes stage-d2 { to { transform: translate(18%, -16%) scale(0.88); } }

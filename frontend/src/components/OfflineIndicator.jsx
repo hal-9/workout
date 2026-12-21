@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { discardFailedEntries, getFailedEntries, getQueuedSets, syncQueue } from '../offlineQueue.js';
+import { discardFailedEntries, getQueueCounts, syncQueue } from '../offlineQueue.js';
 
 export default function OfflineIndicator() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -10,11 +10,10 @@ export default function OfflineIndicator() {
   const [justSynced, setJustSynced] = useState(false);
 
   async function refreshPending() {
-    const entries = await getQueuedSets();
-    const rejected = await getFailedEntries();
-    setPending(entries.length);
-    setFailed(rejected.length);
-    return { pending: entries.length, failed: rejected.length };
+    const counts = await getQueueCounts();
+    setPending(counts.pending);
+    setFailed(counts.failed);
+    return counts;
   }
 
   async function sync() {

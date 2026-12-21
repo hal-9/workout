@@ -59,12 +59,15 @@ export function requireAuth(db) {
       return res.status(401).json({ error: 'unauthorized' });
     }
 
-    const newExpiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-    db.prepare('UPDATE auth_sessions SET expires_at = ? WHERE id = ?').run(
-      newExpiresAt,
-      row.id
-    );
-    setSessionCookie(res, token);
+    // Sliding window, but only write once a day (SQLite write lock per GET is costly).
+    if (new Date(row.expires_at).getTime() - Date.now() < SESSION_TTL_MS - 24 * 60 * 60 * 1000) {
+      const newExpiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+      db.prepare('UPDATE auth_sessions SET expires_at = ? WHERE id = ?').run(
+        newExpiresAt,
+        row.id
+      );
+      setSessionCookie(res, token);
+    }
 
     req.user = { id: row.user_id, name: row.user_name };
     next();

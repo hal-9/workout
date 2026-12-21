@@ -25,3 +25,8 @@ export function formatWeekLabel(weekStart) {
   const fmt = (d) => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
   return `${fmt(weekStart)} – ${fmt(addDays(weekStart, 6))}`;
 }
+
+export function monthLabel(month) {
+  const d = new Date(`${month}-01T00:00:00Z`);
+  return d.toLocaleDateString('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+}

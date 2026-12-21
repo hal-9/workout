@@ -21,6 +21,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { MUSCLE_ZONES, expandZones, resolveZoneKeys } from 'shared/muscles';
 import { ZONE_REGIONS } from '../lib/muscleRegions.js';
+import { prefersReducedMotion } from '../lib/display.js';
 
 const MODEL_URL = '/models/muscle-body.glb';
 const MODEL_HEIGHT = 1.9; // Regionen sind in diesem Maß definiert (Füße y=0)
@@ -66,14 +67,14 @@ const REGION_TESTS = MUSCLE_ZONES.flatMap((key, i) => {
   const regions = ZONE_REGIONS[key] ?? [];
   return regions.flatMap(({ c, r, mirror = true }) => {
     const sides = mirror && c[0] !== 0 ? [1, -1] : [1];
-    return sides.map((s) => ({ slot: i + 1, cx: s * c[0], cy: c[1], cz: c[2], rx: r[0], ry: r[1], rz: r[2] }));
+    return sides.map((s) => ({ slot: i + 1, cx: s * c[0], cy: c[1], cz: c[2], irx: 1 / r[0], iry: 1 / r[1], irz: 1 / r[2] }));
   });
 });
 
 function classify(x, y, z) {
   let best = 0, bestD = 1;
   for (const t of REGION_TESTS) {
-    const dx = (x - t.cx) / t.rx, dy = (y - t.cy) / t.ry, dz = (z - t.cz) / t.rz;
+    const dx = (x - t.cx) * t.irx, dy = (y - t.cy) * t.iry, dz = (z - t.cz) * t.irz;
     const d = dx * dx + dy * dy + dz * dz;
     if (d <= bestD) { bestD = d; best = t.slot; }
   }
@@ -125,18 +126,24 @@ function loadGroupedGeometry() {
         (arr[a + 2] + arr[b + 2] + arr[c + 2]) / 3,
       );
     }
-    const newIndex = new Uint32Array(index.length);
+    // Counting-Sort nach Slot: O(Faces) statt O(Slots × Faces).
+    const slotCount = MUSCLE_ZONES.length + 1;
+    const counts = new Uint32Array(slotCount);
+    for (let f = 0; f < faceCount; f++) counts[slotOf[f]]++;
+    const writePtr = new Uint32Array(slotCount);
     geo.clearGroups();
     let offset = 0;
-    for (let slot = 0; slot <= MUSCLE_ZONES.length; slot++) {
-      const start = offset;
-      for (let f = 0; f < faceCount; f++) {
-        if (slotOf[f] !== slot) continue;
-        newIndex[offset++] = index[f * 3];
-        newIndex[offset++] = index[f * 3 + 1];
-        newIndex[offset++] = index[f * 3 + 2];
-      }
-      geo.addGroup(start, offset - start, slot);
+    for (let slot = 0; slot < slotCount; slot++) {
+      writePtr[slot] = offset;
+      geo.addGroup(offset * 3, counts[slot] * 3, slot);
+      offset += counts[slot];
+    }
+    const newIndex = new Uint32Array(index.length);
+    for (let f = 0; f < faceCount; f++) {
+      const w = writePtr[slotOf[f]]++ * 3;
+      newIndex[w] = index[f * 3];
+      newIndex[w + 1] = index[f * 3 + 1];
+      newIndex[w + 2] = index[f * 3 + 2];
     }
     geo.setIndex(new THREE.BufferAttribute(newIndex, 1));
     // Kalibrierhilfe für /dev/muskeln: Geometrie im normalisierten Raum zugreifbar machen.
@@ -161,7 +168,7 @@ export default function MuscleBody3D({
   // Szene einmal aufbauen
   useEffect(() => {
     const host = hostRef.current;
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     host.appendChild(renderer.domElement);
 
@@ -175,12 +182,40 @@ export default function MuscleBody3D({
     fill.position.set(-2, 1, -2);
     scene.add(fill);
 
+    // Akku: nur rendern, wenn sich etwas ändert (Puls, Drehen/Dämpfen, neue
+    // Farben) und die Szene sichtbar ist — sonst steht rAF komplett still.
+    let raf = 0;
+    let disposed = false;
+    let visible = document.visibilityState === 'visible';
+    let intersecting = true;
+    let interacting = false;
+    const zoneState = Object.fromEntries(MUSCLE_ZONES.map((k) => [k, 'off']));
+    const hasPulse = () => !prefersReducedMotion() && MUSCLE_ZONES.some((k) => zoneState[k] === 'primary');
+
+    function frame() {
+      raf = 0;
+      if (disposed || !visible || !intersecting) return;
+      if (hasPulse()) {
+        const wave = 0.5 + 0.5 * Math.sin((performance.now() / 1000) * 4.2);
+        MUSCLE_ZONES.forEach((key2, i) => {
+          if (zoneState[key2] === 'primary') zoneMats[i].emissiveIntensity = 0.25 + 0.55 * wave;
+        });
+      }
+      const moved = controls ? controls.update() : false;
+      renderer.render(scene, camera);
+      if (hasPulse() || interacting || moved) requestRender();
+    }
+    function requestRender() {
+      if (!raf && !disposed && visible && intersecting) raf = requestAnimationFrame(frame);
+    }
+
     const target = new THREE.Vector3(0, 0.95, 0);
     const dist = 2.6;
     function setView(v) {
       camera.position.set(0, 1.1, v === 'back' ? -dist : dist);
       camera.lookAt(target);
       if (controls) controls.update();
+      requestRender();
     }
     let controls = null;
     if (interactive) {
@@ -191,14 +226,15 @@ export default function MuscleBody3D({
       controls.enablePan = false;
       controls.minDistance = 1.2;
       controls.maxDistance = 6;
+      controls.addEventListener('start', () => { interacting = true; requestRender(); });
+      controls.addEventListener('end', () => { interacting = false; requestRender(); });
+      controls.addEventListener('change', requestRender);
     }
     setView(viewRef.current);
 
     // Material pro Slot: 0 = Körper, danach eine Zone je MUSCLE_ZONES-Index
     const bodyMat = new THREE.MeshStandardMaterial(BODY_BASE);
     const zoneMats = MUSCLE_ZONES.map(() => new THREE.MeshStandardMaterial(ZONE_BASE));
-    const zoneState = Object.fromEntries(MUSCLE_ZONES.map((k) => [k, 'off']));
-    let disposed = false;
 
     loadGroupedGeometry().then((geo) => {
       if (disposed) return;
@@ -207,6 +243,11 @@ export default function MuscleBody3D({
     });
 
     function applyWanted() {
+      paint();
+      requestRender();
+    }
+
+    function paint() {
       if (debugZones) {
         zoneMats.forEach((mat, i) => { mat.color.setHex(DEBUG_COLORS[i % DEBUG_COLORS.length]); mat.emissive.setHex(0x000000); mat.emissiveIntensity = 0; });
         return;
@@ -243,27 +284,30 @@ export default function MuscleBody3D({
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      requestRender();
     });
     ro.observe(host);
 
-    let raf;
-    (function loop() {
-      raf = requestAnimationFrame(loop);
-      const t = performance.now() / 1000;
-      const wave = 0.5 + 0.5 * Math.sin(t * 4.2);
-      MUSCLE_ZONES.forEach((key2, i) => {
-        if (zoneState[key2] !== 'primary') return;
-        zoneMats[i].emissiveIntensity = 0.25 + 0.55 * wave;
-      });
-      if (controls) controls.update();
-      renderer.render(scene, camera);
-    })();
+    const io = new IntersectionObserver(([entry]) => {
+      intersecting = entry.isIntersecting;
+      if (intersecting) requestRender();
+      else { cancelAnimationFrame(raf); raf = 0; }
+    });
+    io.observe(host);
+    function onVisibility() {
+      visible = document.visibilityState === 'visible';
+      if (visible) requestRender();
+      else { cancelAnimationFrame(raf); raf = 0; }
+    }
+    document.addEventListener('visibilitychange', onVisibility);
 
     sceneRef.current = { applyWanted, setView };
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
+      io.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       if (controls) controls.dispose();
       renderer.dispose();
       bodyMat.dispose();

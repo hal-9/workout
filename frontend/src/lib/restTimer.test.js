@@ -33,14 +33,14 @@ describe('restTimer', () => {
 describe('runCountdown', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('tickt sofort und dann halbsekündlich, meldet das Ende genau einmal', () => {
+  it('tickt sofort und dann nur bei geänderter Zahl, meldet das Ende genau einmal', () => {
     vi.useFakeTimers();
     const ticks = [];
     const onDone = vi.fn();
     runCountdown(startRestTimer(2), { onTick: (left) => ticks.push(left), onDone });
     expect(ticks).toEqual([2]);
     vi.advanceTimersByTime(1500);
-    expect(ticks).toEqual([2, 2, 1, 1]);
+    expect(ticks).toEqual([2, 1]);
     expect(onDone).not.toHaveBeenCalled();
     vi.advanceTimersByTime(5000);
     expect(ticks.at(-1)).toBe(0);

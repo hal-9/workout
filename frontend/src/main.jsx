@@ -13,7 +13,12 @@ initTheme()
 // das Drück-Feedback der Buttons zu spät oder gar nicht.
 document.addEventListener('touchstart', () => {}, { passive: true })
 
-const queryClient = new QueryClient()
+// Akku: kein Refetch-Sturm beim Entsperren; Mutationen invalidieren gezielt.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { staleTime: 2 * 60 * 1000, gcTime: 10 * 60 * 1000, refetchOnWindowFocus: false, retry: 1 },
+  },
+})
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

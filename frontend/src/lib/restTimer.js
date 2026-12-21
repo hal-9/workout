@@ -41,19 +41,34 @@ export function isRestTimerActive(state) {
 
 /**
  * Lässt einen Countdown laufen: `onTick(left)` sofort und danach alle
- * `intervalMs`, `onDone()` genau einmal bei Ablauf. Gibt die Stopp-Funktion
+ * `intervalMs` (nur bei geänderter Zahl), `onDone()` genau einmal bei Ablauf. Gibt die Stopp-Funktion
  * zurück. Pausierte Timer startet der Aufrufer gar nicht erst.
  */
 export function runCountdown(state, { onTick, onDone }, intervalMs = 500) {
   let id = null;
+  let lastLeft = null;
   const tick = () => {
     const left = remainingSeconds(state);
-    onTick(left);
+    if (left !== lastLeft) {
+      lastLeft = left;
+      onTick(left);
+    }
     if (left > 0) return true;
-    clearInterval(id);
+    stop();
     onDone();
     return false;
   };
-  if (tick()) id = setInterval(tick, intervalMs);
-  return () => clearInterval(id);
+  // Beim Entsperren sofort nachziehen, statt aufs nächste Intervall zu warten.
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') tick();
+  };
+  const stop = () => {
+    clearInterval(id);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+  };
+  if (tick()) {
+    id = setInterval(tick, intervalMs);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+  }
+  return stop;
 }

@@ -1,10 +1,11 @@
-import { extendRestTimer, pauseRestTimer, remainingSeconds, resumeRestTimer } from '../lib/restTimer.js';
+import { extendRestTimer, pauseRestTimer, resumeRestTimer } from '../lib/restTimer.js';
+import { useCountdownSeconds } from '../lib/useRestTimer.js';
 
-export default function RestTimerBar({ timerState, seconds, onSkip, onChange }) {
+export default function RestTimerBar({ timerState, onSkip, onChange }) {
+  // Eigener Tick: nur diese Leiste rendert jede Sekunde, nicht der ganze Screen.
+  const left = useCountdownSeconds(timerState);
   if (!timerState) return null;
 
-  // `seconds` kommt aus dem laufenden Tick des Screens; ohne Tick bliebe die Zahl stehen.
-  const left = seconds ?? remainingSeconds(timerState);
   const total = timerState.totalSeconds || left || 1;
   const progress = Math.max(0, Math.min(1, left / total));
   const paused = Boolean(timerState.pausedAtMs);
@@ -36,10 +37,12 @@ export default function RestTimerBar({ timerState, seconds, onSkip, onChange }) 
         <div
           style={{
             height: '100%',
-            width: `${progress * 100}%`,
+            width: '100%',
+            transform: `scaleX(${progress})`,
+            transformOrigin: 'left',
             background: 'var(--primary)',
             borderRadius: 2,
-            transition: 'width 500ms linear',
+            transition: 'transform 500ms linear',
           }}
         />
       </div>

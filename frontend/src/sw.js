@@ -4,7 +4,7 @@
 import { clientsClaim } from 'workbox-core';
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
-import { NetworkOnly } from 'workbox-strategies';
+import { CacheFirst, NetworkOnly } from 'workbox-strategies';
 
 self.skipWaiting();
 clientsClaim();
@@ -14,6 +14,9 @@ precacheAndRoute(self.__WB_MANIFEST);
 
 registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/^\/api/] }));
 registerRoute(({ url }) => url.origin === self.location.origin && url.pathname.startsWith('/api/'), new NetworkOnly());
+
+// Muskel-Modell: erst beim ersten Ansehen laden, danach dauerhaft offline.
+registerRoute(({ url }) => url.origin === self.location.origin && url.pathname.endsWith('.glb'), new CacheFirst({ cacheName: 'models-v1' }));
 
 self.addEventListener('push', (event) => {
   let data = {};

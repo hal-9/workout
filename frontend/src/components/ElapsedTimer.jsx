@@ -16,11 +16,24 @@ export default function ElapsedTimer({ startedAt, variant = 'mmss' }) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (!startedAt) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [startedAt]);
+    if (!startedAt) return undefined;
+    const stepMs = variant === 'minutes' ? 15_000 : 1000;
+    let id = null;
+    const start = () => {
+      setNow(Date.now());
+      id = setInterval(() => setNow(Date.now()), stepMs);
+    };
+    const onVisibility = () => {
+      clearInterval(id);
+      if (document.visibilityState === 'visible') start();
+    };
+    if (document.visibilityState === 'visible') start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [startedAt, variant]);
 
   const ms = startedAt ? now - startedAt : 0;
   return <>{variant === 'minutes' ? formatMinutes(ms) : formatMMSS(ms)}</>;

@@ -7,7 +7,6 @@ import {
   REST_DEFAULT_SECONDS,
   extendRestTimer,
   pauseRestTimer,
-  remainingSeconds,
   resumeRestTimer,
   runCountdown,
   startRestTimer,
@@ -15,6 +14,7 @@ import {
 import { equipmentLabel, splitExerciseName, stepForExercise } from '../lib/equipment.js';
 import { DEFAULT_BAND_KG, bodyweightShare, effectiveLoadKg, isBandAssisted } from 'shared/bandAssist';
 import { playRestEnd, playTick, unlockAudio } from '../lib/workoutSounds.js';
+import { useCountdownSeconds } from '../lib/useRestTimer.js';
 import { useScrollLock } from '../lib/scrollLock.js';
 import { fmtNum, prefersReducedMotion } from '../lib/display.js';
 import { Drum, NumberEditor } from './Drum.jsx';
@@ -800,7 +800,6 @@ export default function ExerciseFocus({
         {rest.active ? (
           <RestPanel
             timerState={rest.state}
-            seconds={rest.seconds}
             nextLabel={allLogged ? 'Übung erledigt' : `Danach: Satz ${nextRow.set_number}${sideSuffix(nextRow.set_number)} · ${nextSetPreview}`}
             onChange={rest.set}
             onSkip={rest.skip}
@@ -914,8 +913,8 @@ function BodyweightPrompt({ onSave }) {
 
 // Pause als Becken: erhabener Knopf, der Ring läuft ab. Antippen hält an
 // bzw. setzt fort; daneben +15 s und Weiter.
-function RestPanel({ timerState, seconds, nextLabel, onChange, onSkip }) {
-  const left = seconds ?? remainingSeconds(timerState);
+function RestPanel({ timerState, nextLabel, onChange, onSkip }) {
+  const left = useCountdownSeconds(timerState);
   const total = timerState?.totalSeconds || left || 1;
   const progress = Math.max(0, Math.min(1, left / total));
   const paused = Boolean(timerState?.pausedAtMs);
