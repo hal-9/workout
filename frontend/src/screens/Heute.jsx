@@ -15,7 +15,7 @@ import { WEEKDAYS, WEEKDAY_LABELS, doneInWeek, projectWeek, weekProgress, todayW
 import { estimateWorkoutSeconds, formatEstimate } from '../lib/workoutEstimate.js';
 import { cacheGet, cacheSet, cachedFallback, isOfflineError } from '../lib/offlineCache.js';
 import { clearResumeState, loadResumeState, saveResumeState } from '../lib/workoutResume.js';
-import { applyWeekOrder, clearWeekOrder, hasWeekOrder, swapWorkout } from '../lib/weekOrder.js';
+import { applyWeekOrder, clearWeekOrder, swapWorkout } from '../lib/weekOrder.js';
 import { lightenExercise } from '../lib/lightMode.js';
 import {
   activeIndex,
@@ -31,7 +31,6 @@ import {
   workoutProgress,
 } from '../lib/workoutRows.js';
 import { bodyweightAt, isBandAssisted } from 'shared/bandAssist';
-import ExerciseListCard, { buildCardSubline } from '../components/ExerciseListCard.jsx';
 import ExerciseFocus from '../components/ExerciseFocus.jsx';
 import { applyReplacements, buildReplacement } from '../lib/exerciseSwap.js';
 import ElapsedTimer from '../components/ElapsedTimer.jsx';
@@ -44,7 +43,6 @@ import { useFeatures, useHealthDays } from '../lib/health.js';
 import { monthLabel } from '../lib/dates.js';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import TodayCta from '../components/TodayCta.jsx';
-import Dialog from '../components/ui/Dialog.jsx';
 import Button from '../components/ui/Button.jsx';
 import Card from '../components/ui/Card.jsx';
 import Icon from '../components/ui/Icon.jsx';
@@ -57,13 +55,13 @@ import { resolveSession } from 'shared';
 import { applyBudget, estimateMinutes } from 'shared/sessionFit';
 import { noteFor, useExerciseNotes } from '../lib/exerciseNotes.js';
 import { fitRows, formatDay, formatMinutes, formatSpan, pickSlot, restAfter, snapshotDay, splitV2Phases, v2RowPayload } from '../lib/planV2Today.js';
-import IntervalCard from '../components/IntervalCard.jsx';
 import CooldownList from '../components/heute/CooldownList.jsx';
-import EffortPicker from '../components/heute/EffortPicker.jsx';
 import PendingPlanCard from '../components/heute/PendingPlanCard.jsx';
 import SessionNote from '../components/heute/SessionNote.jsx';
 import BudgetDialog from '../components/heute/BudgetDialog.jsx';
 import SlotDialog from '../components/heute/SlotDialog.jsx';
+import ExerciseList from '../components/heute/ExerciseList.jsx';
+import WorkoutDialog from '../components/heute/WorkoutDialog.jsx';
 import V2Options from '../components/heute/V2Options.jsx';
 
 const newEventId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -1632,72 +1630,25 @@ export default function Heute() {
             </p>
           )}
 
-          {/* Eine flache Mulde für die ganze Liste statt einzelner Karten. */}
-          <ol className="hx-tray" aria-label="Übungen">
-            {mainExercises.map((ex, i) => {
-              const rows = setsByExercise[ex.id] || [];
-              const allLogged = isExerciseDone(rows);
-              const prefillSets = historyRes?.prefill?.[ex.id];
-              const compare = compareExercise(ex, rows, prefillSets);
-              if (isV2 && ex.interval_stage) {
-                return (
-                  <li key={`${ex.id}-${v2Snapshot?.mode}`}>
-                    <IntervalCard
-                      exercise={ex}
-                      initial={intervalProgress[ex.id] ?? null}
-                      disabled={focusDisabled}
-                      onProgress={(progress) => reportInterval(ex, progress)}
-                      onFinish={(progress) => finishInterval(ex, progress)}
-                    />
-                  </li>
-                );
-              }
-              const fromName = replacedNames.get(ex.id);
-              const subline = [fromName && `statt ${fromName}`, buildCardSubline(ex, rows, compare)]
-                .filter(Boolean)
-                .join(' · ');
-              return (
-                <li key={ex.id}>
-                  <ExerciseListCard
-                    exercise={ex}
-                    index={i + 1}
-                    rows={rows}
-                    subline={subline}
-                    onOpen={() => setFocusExerciseId(ex.id)}
-                  />
-                  {isV2 && ex.timed?.weight_kg != null && !allLogged && (
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px 12px 36px', fontSize: 13, color: 'var(--muted)' }}>
-                      Last je Hand
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        min="0"
-                        step="0.5"
-                        value={rows.find((r) => !r.logged)?.load_kg ?? ex.timed.weight_kg}
-                        onChange={(e) =>
-                          setSetsByExercise((prev) => ({
-                            ...prev,
-                            [ex.id]: prev[ex.id].map((r) => (r.logged ? r : { ...r, load_kg: e.target.value })),
-                          }))
-                        }
-                        style={{ width: 64, minHeight: 44, borderRadius: 10, border: 'none', padding: '0 8px', background: 'var(--bg)', boxShadow: 'var(--shadow-inset, inset 1px 1px 3px var(--neu-lo))', color: 'var(--text)', fontSize: 15 }}
-                      />
-                      kg
-                    </label>
-                  )}
-                  {allLogged && (isV2 ? ex.rir_target : true) && (
-                    <EffortPicker
-                      exercise={ex}
-                      kind={isV2 ? 'rir' : 'rpe'}
-                      value={isV2 ? rirByExercise[ex.id] : rpeByExercise[ex.id]}
-                      disabled={finishPending || (isV2 ? !sessionId : !isOnline && !sessionId)}
-                      onPick={(value) => (isV2 ? setRir(ex, value) : toggleRpe(ex, value))}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ol>
+          <ExerciseList
+            exercises={mainExercises}
+            isV2={isV2}
+            mode={v2Snapshot?.mode}
+            setsByExercise={setsByExercise}
+            prefill={historyRes?.prefill}
+            replacedNames={replacedNames}
+            intervalProgress={intervalProgress}
+            effort={isV2 ? rirByExercise : rpeByExercise}
+            disabled={focusDisabled}
+            effortDisabled={finishPending || (isV2 ? !sessionId : !isOnline && !sessionId)}
+            onOpen={setFocusExerciseId}
+            onInterval={reportInterval}
+            onIntervalDone={finishInterval}
+            onEffort={isV2 ? setRir : toggleRpe}
+            onLoad={(id, value) =>
+              setSetsByExercise((prev) => ({ ...prev, [id]: prev[id].map((r) => (r.logged ? r : { ...r, load_kg: value })) }))
+            }
+          />
 
           {skippedExercises.length > 0 && (
             <div style={{ marginTop: 12, padding: '0 8px', fontSize: 14, color: 'var(--muted)' }}>
@@ -1827,90 +1778,24 @@ export default function Heute() {
         }}
       />
 
-      <Dialog open={switcherOpen && !isV2} onClose={() => setSwitcherOpen(false)} title="Workout wechseln">
-        <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
-          Ein anderes Workout vorziehen? Die Wochenplanung und der Kalender passen sich an.
-        </p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {orderedPlan.days.map((d) => {
-            const doneAt = doneThisWeek.get(d.key);
-            const entry = projectionByKey.get(d.key);
-            const isNext = !doneAt && d.key === nextDayKey;
-            const selected = d.key === dayKey;
-            return (
-              <button
-                key={d.key}
-                onClick={() => selectWorkout(d)}
-                disabled={!isOnline && !selected}
-                aria-current={selected ? 'true' : undefined}
-                className="btn"
-                style={{
-                  textAlign: 'left',
-                  background: 'var(--bg)',
-                  border: 'none',
-                  // Alle erhaben, gewählt mit Primär-Ring.
-                  boxShadow: selected ? 'var(--shadow-selected)' : 'var(--shadow-raised)',
-                  borderRadius: 16,
-                  padding: '12px 14px',
-                  minHeight: 44,
-                  cursor: !isOnline && !selected ? 'not-allowed' : 'pointer',
-                  opacity: !isOnline && !selected ? 0.5 : 1,
-                  color: 'var(--text)',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {doneAt && <Icon name="check" size={16} style={{ color: 'var(--primary)', strokeWidth: 2.4 }} />}
-                  <span style={{ fontWeight: 600, fontSize: 15, color: selected ? 'var(--primary)' : 'var(--text)' }}>
-                    {d.name}
-                  </span>
-                  {isNext && (
-                    <span
-                      style={{
-                        marginLeft: 'auto',
-                        fontSize: 12,
-                        fontWeight: 500,
-                        color: 'var(--muted)',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      Als Nächstes
-                    </span>
-                  )}
-                </div>
-                <div style={{ marginTop: 4, fontSize: 13, color: 'var(--muted)' }}>
-                  {doneAt
-                    ? `Erledigt (${doneAt.toLocaleDateString('de-DE', { weekday: 'short' })})`
-                    : entry?.projectedIdx != null
-                      ? `Geplant: ${WEEKDAY_LABELS[WEEKDAYS[entry.projectedIdx]]}`
-                      : 'Diese Woche nicht mehr'}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-        {hasWeekOrder() && (
-          <button
-            onClick={() => {
-              clearWeekOrder();
-              setDayKey(null);
-              setSwitcherOpen(false);
-            }}
-            style={{
-              marginTop: 12,
-              background: 'none',
-              border: 'none',
-              padding: 0,
-              minHeight: 44,
-              fontSize: 13,
-              color: 'var(--muted)',
-              textDecoration: 'underline',
-              cursor: 'pointer',
-            }}
-          >
-            Ursprüngliche Reihenfolge wiederherstellen
-          </button>
-        )}
-      </Dialog>
+      {!isV2 && (
+        <WorkoutDialog
+          open={switcherOpen}
+          onClose={() => setSwitcherOpen(false)}
+          days={orderedPlan.days}
+          selectedKey={dayKey}
+          nextDayKey={nextDayKey}
+          doneThisWeek={doneThisWeek}
+          projectionByKey={projectionByKey}
+          isOnline={isOnline}
+          onPick={selectWorkout}
+          onReset={() => {
+            clearWeekOrder();
+            setDayKey(null);
+            setSwitcherOpen(false);
+          }}
+        />
+      )}
 
       {nextBlockOpen && (
         <Suspense fallback={null}>
