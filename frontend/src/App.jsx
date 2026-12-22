@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api.js';
-import { cacheGet, cacheSet, isOfflineError } from './lib/offlineCache.js';
+import { cacheSet, cachedFallback } from './lib/offlineCache.js';
 import BottomNav from './components/BottomNav.jsx';
 import Header from './components/Header.jsx';
 import OfflineIndicator from './components/OfflineIndicator.jsx';
@@ -19,6 +19,8 @@ const Plan = lazy(() => import('./screens/Plan.jsx'));
 const Fortschritt = lazy(() => import('./screens/Fortschritt.jsx'));
 const Freunde = lazy(() => import('./screens/Freunde.jsx'));
 const Kalender = lazy(() => import('./screens/Kalender.jsx'));
+const Woche = lazy(() => import('./screens/Woche.jsx'));
+const Mahlzeiten = lazy(() => import('./screens/Mahlzeiten.jsx'));
 const Auswertung = lazy(() => import('./screens/Auswertung.jsx'));
 
 // Kalibrierseite für die Muskelzonen — nur im Dev-Server, nie im Build.
@@ -38,12 +40,12 @@ function useMe() {
 
   // Kaltstart ohne Netz: die letzte bekannte Anmeldung zählt. Bei 401 nicht —
   // dann hat der Server widersprochen und der Cache ist ohnehin geräumt.
-  const cached = isOfflineError(query.error) ? cacheGet('me') : null;
+  const cached = cachedFallback(query, 'me');
   const data = query.data ?? cached;
   // Im Render statt im Effect: Kinder-Effects (OfflineIndicator-Sync) laufen
   // vor denen des Elternteils und müssen den Account schon kennen.
   setQueueUser(data?.id);
-  return { ...query, data, isError: query.isError && !cached };
+  return { ...query, data, isLoading: query.isLoading && !cached, isError: query.isError && !cached };
 }
 
 function AuthGuard({ children }) {
@@ -107,6 +109,8 @@ export default function App() {
       <Route path="/fortschritt" element={<AuthGuard><Fortschritt /></AuthGuard>} />
       <Route path="/freunde" element={<AuthGuard><Freunde /></AuthGuard>} />
       <Route path="/kalender" element={<AuthGuard><Kalender /></AuthGuard>} />
+      <Route path="/woche" element={<AuthGuard><Woche /></AuthGuard>} />
+      <Route path="/mahlzeiten" element={<AuthGuard><Mahlzeiten /></AuthGuard>} />
       <Route path="/session/:id/auswertung" element={<AuthGuard><Auswertung /></AuthGuard>} />
       {MuscleDev && (
         <Route path="/dev/muskeln" element={<Suspense fallback={null}><MuscleDev /></Suspense>} />

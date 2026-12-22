@@ -1,5 +1,7 @@
 import { exerciseZones, ZONE_LABELS } from 'shared/muscles';
 import { exerciseMetaForUser, finishedSessions, utcMondayOf } from './sessionExercises.js';
+import { mondayOf } from 'shared';
+import { exposures, sessionsBetween, strengthFacts } from './weekReport.js';
 import { mergeBests, pickRecord, sessionMetrics, sessionTonnage } from 'shared/records';
 
 // Monats-Rückblick (Wrapped): reine Aggregation über finished-Sessions.
@@ -91,6 +93,66 @@ export function buildWrappedForUser(db, userId, month) {
     tonnage_prev_kg: Math.round(tonnagePrev),
     top_pr: topPr ? { name: topPr.name, kind: topPr.kind, unit: topPr.unit, value: topPr.value, previous: topPr.previous } : null,
     top_zone: topZone,
+  };
+}
+
+export function isYearKey(value) {
+  return typeof value === 'string' && /^20\d{2}$/.test(value);
+}
+
+/**
+ * Jahresrückblick: nur Belegtes. Fehlt eine Angabe, fehlt das Feld — keine
+ * Hochrechnung. Jahresgrenzen folgen dem lokalen Trainingstag.
+ */
+export function buildYearForUser(db, userId, year) {
+  const from = `${year}-01-01`;
+  const to = `${year}-12-31`;
+  const sessions = sessionsBetween(db, userId, from, to);
+  const base = { year, workouts: sessions.length };
+  if (!sessions.length) return base;
+
+  const minutes = db.prepare(
+    `SELECT (julianday(s.finished_at) - julianday(MIN(sl.created_at))) * 1440 AS minutes, SUM(sl.distance_m) AS distance
+     FROM sessions s JOIN set_logs sl ON sl.session_id = s.id WHERE s.id = ?`
+  );
+  const interval = db.prepare('SELECT SUM(distance_m) AS distance FROM interval_progress WHERE session_id = ?');
+  let total = 0;
+  let distance = 0;
+  for (const s of sessions) {
+    const row = minutes.get(s.id);
+    // Nachträglich synchronisierte oder vergessene Einheiten haben keine glaubhafte Dauer.
+    if (row.minutes >= 5 && row.minutes <= 300) total += row.minutes;
+    // Dieselbe Strecke kann am Satz und am Intervall stehen: nie beides addieren.
+    distance += Math.max(row.distance ?? 0, interval.get(s.id).distance ?? 0);
+  }
+
+  const meta = exerciseMetaForUser(db, userId);
+  const ids = new Set(sessions.map((s) => s.id));
+  const bests = new Map();
+  let records = 0;
+  let tonnage = 0;
+  for (const session of finishedSessions(db, userId)) {
+    for (const [exerciseId, sets] of session.setsByExercise) {
+      const exercise = meta.get(exerciseId);
+      if (!exercise) continue;
+      const metrics = sessionMetrics(exercise, sets);
+      const previous = bests.get(exerciseId);
+      if (ids.has(session.session_id)) {
+        tonnage += sessionTonnage(exercise, sets);
+        if (previous && pickRecord(exercise, metrics, previous)) records += 1;
+      }
+      bests.set(exerciseId, mergeBests(previous, metrics));
+    }
+  }
+  const improved = strengthFacts(exposures(db, userId, to), from, to, { since: from }).filter((f) => f.kind !== 'held');
+  return {
+    ...base,
+    active_weeks: new Set(sessions.map((s) => mondayOf(s.local_date))).size,
+    ...(total > 0 && { minutes: Math.round(total) }),
+    ...(records > 0 && { records }),
+    ...(tonnage > 0 && { tonnage_kg: Math.round(tonnage) }),
+    ...(distance > 0 && { distance_m: distance }),
+    ...(improved.length > 0 && { first_last: improved.slice(0, 3).map(({ text, dates }) => ({ text, dates })) }),
   };
 }
 

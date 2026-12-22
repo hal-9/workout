@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import { PLAN_TEMPLATES } from '../data/templates/index.js';
@@ -10,6 +11,9 @@ import PlanWizard from '../components/plan/PlanWizard.jsx';
 import PlanOverview from '../components/plan/PlanOverview.jsx';
 import PlanAdvancedImport from '../components/plan/PlanAdvancedImport.jsx';
 import PlanPendingCard from '../components/plan/PlanPendingCard.jsx';
+import PrioritiesDialog from '../components/plan/PrioritiesDialog.jsx';
+import { loadDraft } from '../lib/planDraft.js';
+import { invalidateSchedule, usePlanSchedule } from '../lib/usePlanSchedule.js';
 import '../styles/plan.css';
 
 const MODES = {
@@ -27,11 +31,7 @@ export default function Plan() {
     retry: false,
   });
   // Vorgemerkter v2-Plan (startet später) — auch wenn GET /plan 404 liefert.
-  const { data: schedule } = useQuery({
-    queryKey: ['plan', 'schedule'],
-    queryFn: () => api.get('/plan/schedule'),
-    retry: false,
-  });
+  const { schedule } = usePlanSchedule();
   const pending = schedule?.pending ?? null;
 
   const [mode, setMode] = useState(null);
@@ -42,6 +42,22 @@ export default function Plan() {
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [successMessage, setSuccessMessage] = useState(null);
+
+  const refreshPlan = () => Promise.all([queryClient.invalidateQueries({ queryKey: ['plan'] }), invalidateSchedule(queryClient)]);
+
+  // Einstiege von außen: Folgeblock bearbeiten, Prioritäten aus einem Vorschlag.
+  const [params, setParams] = useSearchParams();
+  const [prioritiesOpen, setPrioritiesOpen] = useState(params.has('prioritaeten'));
+  useEffect(() => {
+    if (!params.size) return;
+    const draft = params.has('entwurf') ? loadDraft()?.plan : null;
+    if (draft) {
+      setEditorPlan(draft);
+      setIsEditingExisting(false);
+      setMode(MODES.editor);
+    }
+    setParams({}, { replace: true });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasActivePlan = Boolean(plan);
   const activeMode = mode ?? (hasActivePlan ? MODES.overview : MODES.wizard);
@@ -82,7 +98,7 @@ export default function Plan() {
       setEditorPlan(null);
       setIsEditingExisting(false);
       setEditTarget(null);
-      await queryClient.invalidateQueries({ queryKey: ['plan'] });
+      await refreshPlan();
     } finally {
       setSaving(false);
     }
@@ -96,7 +112,7 @@ export default function Plan() {
       if (!result) return false;
       setSuccessMessage(resultMessage(result, planPayload, 'Plan erfolgreich importiert.'));
       setMode(MODES.overview);
-      await queryClient.invalidateQueries({ queryKey: ['plan'] });
+      await refreshPlan();
       return true;
     } finally {
       setImporting(false);
@@ -121,7 +137,7 @@ export default function Plan() {
   const handleDeletePending = async () => {
     await api.delete('/plan/pending');
     setSuccessMessage('Vormerkung gelöscht.');
-    await queryClient.invalidateQueries({ queryKey: ['plan'] });
+    await refreshPlan();
   };
 
   const handleStartNew = () => {
@@ -226,8 +242,9 @@ export default function Plan() {
       )}
 
       {activeMode === MODES.overview && plan && (
-        <PlanOverview plan={plan} onEdit={handleStartEdit} onNewPlan={handleStartNew} />
+        <PlanOverview plan={plan} onEdit={handleStartEdit} onNewPlan={handleStartNew} onPriorities={schedule?.active ? () => setPrioritiesOpen(true) : null} />
       )}
+      {prioritiesOpen && plan?.schema_version === 2 && <PrioritiesDialog plan={plan} onClose={() => setPrioritiesOpen(false)} />}
 
       {(activeMode === MODES.overview || activeMode === MODES.wizard) && (
         <PlanAdvancedImport

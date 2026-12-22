@@ -42,7 +42,7 @@ export function DayPebble({ children, active = false }) {
   );
 }
 
-export default function PlanOverview({ plan, onEdit, onNewPlan }) {
+export default function PlanOverview({ plan, onEdit, onNewPlan, onPriorities = null }) {
   const [openDayKey, setOpenDayKey] = useState(plan.days[0]?.key ?? null);
   const weekdayMap = assignWeekdays(plan);
   const letterByKey = new Map(plan.days.map((d, i) => [d.key, dayLetter(i)]));
@@ -235,6 +235,11 @@ export default function PlanOverview({ plan, onEdit, onNewPlan }) {
           Neuer Plan
         </Button>
       </div>
+      {onPriorities && (
+        <Button variant="secondary" fullWidth onClick={onPriorities} style={{ marginTop: 12 }}>
+          Prioritäten bei wenig Zeit
+        </Button>
+      )}
       {v2 && plan.plan_id && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
           <PlanExportButton planId={plan.plan_id} name={plan.name} style={{ flex: 1 }} />

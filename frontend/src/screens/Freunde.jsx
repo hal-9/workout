@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import Button from '../components/ui/Button.jsx';
 import Card from '../components/ui/Card.jsx';
+import ChallengeSection from '../components/ChallengeSection.jsx';
 import '../styles/kal.css';
 
 const sectionTitle = { margin: '28px 0 12px', fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em' };
@@ -243,6 +244,8 @@ export default function Freunde() {
           </ul>
         </section>
       )}
+
+      <ChallengeSection friends={friends} />
 
       <section style={{ paddingBottom: 24 }}>
         <h2 style={sectionTitle}>Verbunden</h2>

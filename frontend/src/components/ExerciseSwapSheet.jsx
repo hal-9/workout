@@ -51,6 +51,7 @@ export default function ExerciseSwapSheet({
   loggedCount = 0,
   onPick,
   onRevert,
+  onSkip,
   onClose,
 }) {
   const [equipment, setEquipment] = useState(() => new Set(getSwapEquipment()));
@@ -124,6 +125,17 @@ export default function ExerciseSwapSheet({
           </div>
           <CloseButton onClick={onClose} />
         </div>
+
+        {onSkip && (
+          <button
+            type="button"
+            onClick={onSkip}
+            className="btn btn-secondary"
+            style={{ marginTop: 14, flexShrink: 0, background: 'var(--bg)', border: 'none', borderRadius: 20, padding: '12px 16px', minHeight: 48, color: 'var(--text)', fontSize: 15, fontWeight: 500, textAlign: 'left', cursor: 'pointer' }}
+          >
+            Heute überspringen
+          </button>
+        )}
 
         {onRevert && originalName && (
           <button

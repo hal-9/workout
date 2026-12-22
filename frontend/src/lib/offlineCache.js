@@ -46,3 +46,14 @@ export function cacheClear() {
 export function isOfflineError(error) {
   return Boolean(error) && error.status == null;
 }
+
+/**
+ * Letzter bekannter Stand für eine Abfrage ohne Daten: nach einem Netzfehler
+ * und auch, während sie es danach erneut versucht. Sonst springt die Ansicht
+ * bei jedem Versuch zurück auf „Lädt“.
+ */
+export function cachedFallback(query, key) {
+  if (query.data !== undefined) return null;
+  if (query.error) return isOfflineError(query.error) ? cacheGet(key) : null;
+  return query.failureCount > 0 || query.errorUpdateCount > 0 ? cacheGet(key) : null;
+}

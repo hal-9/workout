@@ -16,6 +16,11 @@ export function dayNumber(iso) {
   return era * 146097 + doe - 719468;
 }
 
+/** Echtes Kalenderdatum 'YYYY-MM-DD'? Der Roundtrip verwirft 2027-02-29 und 2027-02-31. */
+export function isIsoDate(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && isoFromDayNumber(dayNumber(value)) === value;
+}
+
 /** Umkehrung von dayNumber. */
 export function isoFromDayNumber(n) {
   const z = n + 719468;
@@ -37,6 +42,11 @@ export function addDays(iso, days) {
 /** 0 = Montag … 6 = Sonntag. */
 export function weekdayOf(iso) {
   return (((dayNumber(iso) + 3) % 7) + 7) % 7;
+}
+
+/** Montag der Woche eines Datums. */
+export function mondayOf(iso) {
+  return addDays(iso, -weekdayOf(iso));
 }
 
 /** Lokales Kalenderdatum eines Zeitpunkts in einer IANA-Zeitzone. */
@@ -95,6 +105,46 @@ export function findSlot(plan, date, dayKey) {
 /** Checkpoints als Datum: Sonntag am Ende der jeweiligen Woche. */
 export function checkpointDates(plan) {
   return (plan.checkpoints ?? []).map((week) => ({ week, date: addDays(plan.start_date, week * 7 - 1) }));
+}
+
+/**
+ * Zeitplan an einem lokalen Datum: Status je Termin, laufende Woche und nächster
+ * Termin. Dieselbe Regel für Server und Client (offline gecachter Stand am
+ * nächsten Tag). „done“ und „active“ kommen aus Sessions und bleiben stehen;
+ * Pausen nehmen nur offene Termine heraus — sie zählen weder als Soll noch als verpasst.
+ */
+export function scheduleAt(view, today) {
+  const phase = planPhaseAt(view, today);
+  const pauses = view.pauses ?? [];
+  const slots = view.slots.map((slot) => {
+    if (slot.status === 'done' || slot.status === 'active') return slot;
+    let status = 'open';
+    if (pauses.some((p) => p.from_date <= slot.date && slot.date <= p.to_date)) status = 'paused';
+    else if (phase.status === 'finished' || (phase.week && slot.week < phase.week)) status = 'missed';
+    else if (phase.status === 'before' || slot.week > phase.week) status = 'upcoming';
+    return { ...slot, status };
+  });
+  const weekSlots = phase.week ? slots.filter((s) => s.week === phase.week) : [];
+  const due = weekSlots.filter((s) => s.status !== 'paused');
+  const next =
+    weekSlots.find((s) => s.status === 'active') ??
+    weekSlots.find((s) => s.status === 'open' && s.date >= today) ??
+    weekSlots.find((s) => s.status === 'open') ??
+    slots.find((s) => s.status === 'upcoming') ??
+    null;
+  return {
+    ...view,
+    today,
+    status: phase.status,
+    week: phase.week,
+    days_until_start: phase.days_until_start,
+    slots,
+    week_slots: weekSlots,
+    week_paused: weekSlots.length > 0 && due.length === 0,
+    done_this_week: due.filter((s) => s.status === 'done').length,
+    planned_this_week: due.length,
+    next_slot: next,
+  };
 }
 
 export function blockForWeek(plan, week) {

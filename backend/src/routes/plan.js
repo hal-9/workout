@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
-import { parsePlan, planPhaseAt } from 'shared';
+import { dayNumber, isIsoDate, parsePlan, planPhaseAt } from 'shared';
 import { activePlan } from '../sessionExercises.js';
 import {
   createRevision,
@@ -11,7 +11,9 @@ import {
   todayLocal,
   v2WritesEnabled,
 } from '../planSchedule.js';
-import { scheduleView } from '../planV2Sessions.js';
+import { scheduleView, slotsBetween } from '../planV2Sessions.js';
+import { medianDurations, prioritySchema, priorityView, savePriorities } from '../sessionBudget.js';
+import { createPause, pauseSchema, removePause } from '../planPauses.js';
 
 // Neue Clients schicken diesen Header. Ein alter (gecachter) Client kennt v2
 // nicht und würde beim Speichern einen v2-Plan auf v1 zurückschreiben.
@@ -60,7 +62,46 @@ export function planRouter(db) {
 
   // Vorschau inklusive vorgemerktem Plan — auch wenn GET /plan noch 404 liefert.
   router.get('/plan/schedule', (req, res) => {
-    res.json(scheduleView(db, req.user.id));
+    const view = scheduleView(db, req.user.id);
+    if (view.active) view.active.durations = medianDurations(db, req.user.id, view.active.revision_group);
+    res.json(view);
+  });
+
+  // Belegte Termine eines Zeitraums, auch aus früheren Plänen und Revisionen.
+  router.get('/plan/slots', (req, res) => {
+    const { from, to } = req.query;
+    if (!isIsoDate(from) || !isIsoDate(to) || from > to || dayNumber(to) - dayNumber(from) > 400) {
+      return validationError(res, [{ code: 'custom', path: ['from'], message: 'Zeitraum ungültig' }]);
+    }
+    res.json({ slots: slotsBetween(db, req.user.id, from, to) });
+  });
+
+  router.get('/plan/priorities', (req, res) => {
+    const view = priorityView(db, req.user.id);
+    if (!view) return res.status(404).json({ error: 'no active plan' });
+    res.json(view);
+  });
+
+  router.put('/plan/priorities', (req, res) => {
+    const parsed = prioritySchema.safeParse(req.body ?? {});
+    if (!parsed.success) return validationError(res, parsed.error.issues);
+    const result = savePriorities(db, req.user.id, parsed.data.priorities);
+    res.status(result.status).json(result.body);
+  });
+
+  // Pausen: `preview: true` rechnet nur vor, welche Termine betroffen sind.
+  router.post('/plan/pauses', (req, res) => {
+    const parsed = pauseSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return validationError(res, parsed.error.issues);
+    const result = createPause(db, req.user.id, parsed.data, () => scheduleView(db, req.user.id).active);
+    res.status(result.status).json(result.body);
+  });
+
+  // `end_early=1` beendet eine laufende Pause mit dem gestrigen Tag: die
+  // Krankheitstage bleiben pausiert, ab heute zählt der Plan wieder.
+  router.delete('/plan/pauses/:id', (req, res) => {
+    const result = removePause(db, req.user.id, Number(req.params.id), req.query.end_early === '1');
+    res.status(result.status).json(result.body);
   });
 
   // Plan-JSON ohne plan_id und Laufzeitfelder (Reimport liefert denselben Plan).

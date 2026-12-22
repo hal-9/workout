@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
-import { buildWrappedForUser, isMonthKey, markWrappedSeen, wrappedStatus } from '../wrapped.js';
+import { buildWrappedForUser, buildYearForUser, isMonthKey, isYearKey, markWrappedSeen, wrappedStatus } from '../wrapped.js';
 
 export function wrappedRouter(db) {
   const router = Router();
@@ -12,6 +12,12 @@ export function wrappedRouter(db) {
   });
 
   router.get('/wrapped', (req, res) => {
+    if (req.query.year !== undefined) {
+      if (!isYearKey(req.query.year)) {
+        return res.status(422).json({ error: 'validation failed', details: 'year must be YYYY' });
+      }
+      return res.json(buildYearForUser(db, req.user.id, req.query.year));
+    }
     const month = req.query.month;
     if (!isMonthKey(month)) {
       return res.status(422).json({ error: 'validation failed', details: 'month must be YYYY-MM' });

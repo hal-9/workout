@@ -241,6 +241,9 @@ describe('evaluation', () => {
         );
       }
 
+      // Körpergewicht geht nur mit Einwilligung in den Prompt.
+      expect(buildAggregate(db, current, testPlan).aggregate.bodyweight_log).toBeUndefined();
+      db.prepare("INSERT INTO coach_consents (user_id, scope) VALUES (1, 'health_context')").run();
       const { aggregate } = buildAggregate(db, current, testPlan);
 
       expect(aggregate.day).toBe('Push');

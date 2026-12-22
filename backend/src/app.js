@@ -15,6 +15,11 @@ import { exportRouter } from './routes/export.js';
 import { wrappedRouter } from './routes/wrapped.js';
 import { pushRouter } from './routes/push.js';
 import { measurementsRouter } from './routes/measurements.js';
+import { healthImportRouter, healthRouter } from './routes/health.js';
+import { motivationRouter } from './routes/motivation.js';
+import { mealsRouter } from './routes/meals.js';
+import { coachRouter } from './routes/coach.js';
+import { exerciseNotesRouter } from './routes/exerciseNotes.js';
 
 export function createApp(db) {
   const app = express();
@@ -22,6 +27,9 @@ export function createApp(db) {
   // Genau ein Proxy-Hop (Caddy): sonst sieht das Rate-Limit fuer alle
   // Requests die Proxy-IP statt der Client-IP.
   app.set('trust proxy', 1);
+
+  // Vor dem JSON-Parser: eigener Zugang statt Cookie, eigene Größengrenze.
+  app.use('/api', healthImportRouter(db));
 
   app.use(express.json());
   app.use(cookieParser());
@@ -45,6 +53,11 @@ export function createApp(db) {
   app.use('/api', wrappedRouter(db));
   app.use('/api', pushRouter(db));
   app.use('/api', measurementsRouter(db));
+  app.use('/api', exerciseNotesRouter(db));
+  app.use('/api', healthRouter(db));
+  app.use('/api', mealsRouter(db));
+  app.use('/api', coachRouter(db));
+  app.use('/api', motivationRouter(db));
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'not found' });

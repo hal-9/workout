@@ -1,15 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import { cacheClear } from '../lib/offlineCache.js';
+import { clearDraft } from '../lib/planDraft.js';
+import { clearWeekOrder } from '../lib/weekOrder.js';
+import { clearResumeState } from '../lib/workoutResume.js';
 import Logo from './Logo.jsx';
 import Dialog from './ui/Dialog.jsx';
 import Button from './ui/Button.jsx';
+import Icon from './ui/Icon.jsx';
 import { getTheme, setTheme } from '../lib/theme.js';
 import { isSoundEnabled, setSoundEnabled, unlockAudio } from '../lib/workoutSounds.js';
 import PushSettingsDialog from './PushSettingsDialog.jsx';
 import UnavailableWeightsDialog from './UnavailableWeightsDialog.jsx';
+
+const PrivacyDialog = lazy(() => import('./PrivacyDialog.jsx'));
 
 const ICON_BUTTON = {
   width: 44,
@@ -137,6 +143,7 @@ export default function Header() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [pushOpen, setPushOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [weightsOpen, setWeightsOpen] = useState(false);
   const [theme, setLocalTheme] = useState(getTheme);
   const [soundOn, setSoundOn] = useState(isSoundEnabled);
@@ -191,7 +198,11 @@ export default function Header() {
       // Cookie ist ggf. schon ungültig — trotzdem lokal ausloggen.
     }
     queryClient.clear();
+    // Private lokale Ansichten räumen. Ungesendete Sätze bleiben, an den Account gebunden.
     cacheClear();
+    clearResumeState();
+    clearWeekOrder();
+    clearDraft();
     navigate('/login', { replace: true });
   }
 
@@ -313,6 +324,24 @@ export default function Header() {
                 <Switch on={soundOn} />
               </button>
 
+              <Link to="/woche" role="menuitem" style={MENU_ROW} onClick={() => setMenuOpen(false)}>
+                <Icon name="trend" size={20} />
+                Wochenbericht
+              </Link>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setPrivacyOpen(true);
+                }}
+                style={MENU_ROW}
+              >
+                <Icon name="info" size={20} />
+                Gesundheit und KI
+              </button>
+
               <button
                 type="button"
                 role="menuitem"
@@ -373,7 +402,7 @@ export default function Header() {
                           alignItems: 'center',
                           justifyContent: 'center',
                           gap: 6,
-                          minHeight: 36,
+                          minHeight: 44,
                           padding: '6px 8px',
                           borderRadius: 10,
                           border: 'none',
@@ -412,6 +441,11 @@ export default function Header() {
         </div>
       )}
 
+      {privacyOpen && (
+        <Suspense fallback={null}>
+          <PrivacyDialog onClose={() => setPrivacyOpen(false)} />
+        </Suspense>
+      )}
       <PushSettingsDialog open={pushOpen} onClose={() => setPushOpen(false)} />
       <UnavailableWeightsDialog open={weightsOpen} onClose={() => setWeightsOpen(false)} />
 

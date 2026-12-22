@@ -1,6 +1,8 @@
 import { pushEnabled, sendPush, usersWithCategory } from './push.js';
 import { wrappedStatus } from './wrapped.js';
 import { activePlan } from './sessionExercises.js';
+import { buildWeekReport } from './weekReport.js';
+import { mondayOf } from 'shared';
 
 // Geplante Pushes ohne externe Cron-Infrastruktur: stündlich prüfen, ob eine
 // Sendung fällig ist. push_log (kind, period_key) verhindert Doppel-Versand
@@ -32,33 +34,23 @@ function claimPeriod(db, kind, periodKey) {
   return result.changes === 1;
 }
 
-function shiftDate(isoDate, days) {
-  const d = new Date(`${isoDate}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
+// Einmal je Nutzer, Kalenderwoche und Kategorie. Neutral und ohne Körper- oder
+// Ernährungswerte: eine Push-Nachricht steht auf dem Sperrbildschirm. Spätere
+// Korrekturen ändern den Bericht beim nächsten Abruf, nicht die Nachricht.
 async function sendWeeklyRecap(db, sundayDate) {
-  // Wochenzählung ab Montag 00:00 UTC — weicht von Berlin um 1–2 Randstunden ab, bewusst akzeptiert.
-  const from = `${shiftDate(sundayDate, -6)} 00:00:00`;
+  const monday = mondayOf(sundayDate);
   for (const userId of usersWithCategory(db, 'weekly')) {
     const active = activePlan(db, userId);
-    if (!active) continue;
-    const total = active.plan.days?.length ?? 0;
-    const row = db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM sessions
-         WHERE user_id = ? AND status = 'finished' AND finished_at >= ?`
-      )
-      .get(userId, from);
-    const done = row.n;
+    if (!active || !claimPeriod(db, 'weekly_recap', `${monday}:u${userId}`)) continue;
+    const report = buildWeekReport(db, userId, monday);
+    const total = report.plan?.planned ?? active.plan.days?.length ?? 0;
+    const done = report.plan?.done ?? report.workouts;
     await sendPush(db, userId, 'weekly', {
       title: 'Dein Wochen-Recap',
-      body:
-        done >= total
-          ? `Woche komplett: ${done}/${total} Workouts. Stark! 🎉`
-          : `${done}/${total} Workouts diese Woche.`,
-      url: '/fortschritt',
+      body: report.plan?.all_paused
+        ? 'Diese Woche war Pause. Dein Wochenbericht ist da.'
+        : `${done} von ${total} Workouts. Dein Wochenbericht ist da.`,
+      url: '/woche',
     });
   }
 }
@@ -79,7 +71,7 @@ export async function runScheduledPushes(db, date = new Date()) {
   if (!pushEnabled()) return;
   const now = berlinNow(date);
 
-  if (now.weekday === 'Sun' && now.hour >= 18 && claimPeriod(db, 'weekly_recap', now.date)) {
+  if (now.weekday === 'Sun' && now.hour >= 18) {
     await sendWeeklyRecap(db, now.date);
   }
 

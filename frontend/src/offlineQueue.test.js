@@ -1,11 +1,22 @@
-import { describe, it, expect } from 'vitest';
-import { createSetSync, mergeQueuedSets, replayWith } from './offlineQueue.js';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { createSetSync, mergeQueuedSets, replayWith, setQueueUser } from './offlineQueue.js';
+
+// Fake-Timer: der Backoff nach Netzfehlern soll in Tests nicht nachlaufen.
+beforeEach(() => {
+  vi.useFakeTimers();
+  setQueueUser(1);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  setQueueUser(null);
+});
 
 // Speicher im Arbeitsspeicher mit derselben Schnittstelle wie IndexedDB.
 function memoryStore(entries) {
   const map = new Map(entries.map((e) => [e.key, { ...e }]));
   return {
     map,
+    get: async (key) => map.get(key),
     getAll: async () => [...map.values()].sort((a, b) => (a.key < b.key ? -1 : 1)),
     put: async (entry) => {
       map.set(entry.key, entry);
@@ -28,7 +39,7 @@ const set = (key, reps, extra = {}) => ({
   userId: 1,
   sessionId: 7,
   operation: 'upsert',
-  payload: { exercise_id: 'row', set_number: Number(key.split(':')[2]), reps },
+  payload: { exercise_id: 'row', set_number: Number(key.split(':').at(-1)), reps },
   ...extra,
 });
 const httpError = (status) => Object.assign(new Error('x'), { status });
@@ -38,7 +49,7 @@ describe('replayWith', () => {
     const calls = [];
     const store = memoryStore([
       { key: '!finish', rev: 'f', userId: 1, sessionId: 7, operation: 'finish', payload: {} },
-      set('7:row:1', 10),
+      set('u1:s7:set:row:1', 10),
     ]);
     await replayWith(
       store,
@@ -53,23 +64,23 @@ describe('replayWith', () => {
   });
 
   it('neuere Änderung während des Requests bleibt erhalten (8 gesendet, 10 eingetippt)', async () => {
-    const store = memoryStore([set('7:row:1', 8)]);
+    const store = memoryStore([set('u1:s7:set:row:1', 8)]);
     const sent = [];
     const handlers = {
       postSet: async (_sid, payload) => {
         sent.push(payload.reps);
-        if (payload.reps === 8) store.map.set('7:row:1', set('7:row:1', 10));
+        if (payload.reps === 8) store.map.set('u1:s7:set:row:1', set('u1:s7:set:row:1', 10));
       },
     };
     await replayWith(store, handlers, 1);
-    expect(store.map.get('7:row:1').payload.reps).toBe(10);
+    expect(store.map.get('u1:s7:set:row:1').payload.reps).toBe(10);
     await replayWith(store, handlers, 1);
     expect(sent).toEqual([8, 10]);
     expect(store.map.size).toBe(0);
   });
 
   it('abgelehnter Satz (409) bleibt als fehlgeschlagen sichtbar und blockiert den Rest nicht', async () => {
-    const store = memoryStore([set('7:row:1', 8), set('7:row:2', 9)]);
+    const store = memoryStore([set('u1:s7:set:row:1', 8), set('u1:s7:set:row:2', 9)]);
     const ok = [];
     await replayWith(
       store,
@@ -81,36 +92,41 @@ describe('replayWith', () => {
       },
       1
     );
-    expect(store.map.get('7:row:1').failed).toBe(409);
+    expect(store.map.get('u1:s7:set:row:1').failed).toBe(409);
     expect(ok).toEqual([2]);
-    expect(store.map.has('7:row:2')).toBe(false);
+    expect(store.map.has('u1:s7:set:row:2')).toBe(false);
   });
 
   it('ohne Netz: abbrechen, nichts löschen, nichts als fehlgeschlagen markieren', async () => {
-    const store = memoryStore([set('7:row:1', 8), set('7:row:2', 9)]);
+    const store = memoryStore([set('u1:s7:set:row:1', 8), set('u1:s7:set:row:2', 9)]);
     await replayWith(store, { postSet: async () => { throw new Error('offline'); } }, 1);
     expect([...store.map.values()].every((e) => !e.failed)).toBe(true);
     expect(store.map.size).toBe(2);
   });
 
   it('spielt keine Einträge eines anderen Accounts ab', async () => {
-    const store = memoryStore([set('7:row:1', 8, { userId: 2 })]);
+    const store = memoryStore([set('u1:s7:set:row:1', 8, { userId: 2 })]);
     const sent = [];
     await replayWith(store, { postSet: async (_s, p) => sent.push(p) }, 1);
     expect(sent).toEqual([]);
     expect(store.map.size).toBe(1);
   });
 
-  it('Abschluss mit 409 (schon beendet) gilt als erledigt', async () => {
-    const store = memoryStore([{ key: 'finish:7', rev: 'f', userId: 1, sessionId: 7, operation: 'finish', payload: {} }]);
+  it('Abschluss: „schon beendet“ (200) ist erledigt, 409 heißt verworfen und bleibt sichtbar', async () => {
+    const store = memoryStore([{ key: 'u1:s7:finish', rev: 'f', userId: 1, sessionId: 7, operation: 'finish', payload: {} }]);
     await replayWith(store, { postFinish: async () => { throw httpError(409); } }, 1);
-    expect(store.map.size).toBe(0);
+    expect(store.map.get('u1:s7:finish').failed).toBe('discarded');
+
+    const done = memoryStore([{ key: 'u1:s7:finish', rev: 'f', userId: 1, sessionId: 7, operation: 'finish', payload: {} }]);
+    const outcome = await replayWith(done, { postFinish: async () => ({ already_finished: true }) }, 1);
+    expect(done.map.size).toBe(0);
+    expect(outcome.finished.map((f) => f.sessionId)).toEqual([7]);
   });
 
   it('abgemeldet (401): später erneut, nicht als abgelehnt markieren', async () => {
-    const store = memoryStore([set('7:row:1', 8)]);
+    const store = memoryStore([set('u1:s7:set:row:1', 8)]);
     await replayWith(store, { postSet: async () => { throw httpError(401); } }, 1);
-    expect(store.map.get('7:row:1').failed).toBeUndefined();
+    expect(store.map.get('u1:s7:set:row:1').failed).toBeUndefined();
   });
 });
 
@@ -164,7 +180,7 @@ describe('createSetSync', () => {
   }
 
   it('online: Satz geht direkt zum Server, eine ältere Offline-Version fliegt raus', async () => {
-    const { store, sent, sync } = setup({}, [set('7:row:1', 8)]);
+    const { store, sent, sync } = setup({}, [set('u1:s7:set:row:1', 8)]);
     expect(await sync.save(7, payload(10))).toBe(true);
     expect(sent).toEqual([['set', 10], ['onSent']]);
     expect(store.map.size).toBe(0);
@@ -175,8 +191,8 @@ describe('createSetSync', () => {
     expect(await sync.save(7, payload(10, 1))).toBe(false);
     expect(await sync.remove(7, { exercise_id: 'row', set_number: 2 })).toBe(false);
     expect([...store.map.values()].map((e) => [e.key, e.operation])).toEqual([
-      ['7:row:1', 'upsert'],
-      ['7:row:2', 'delete'],
+      ['u1:s7:set:row:1', 'upsert'],
+      ['u1:s7:set:row:2', 'delete'],
     ]);
   });
 
@@ -184,8 +200,8 @@ describe('createSetSync', () => {
     const reject = () => Promise.reject(httpError(422));
     const { store, sync } = setup({ postSet: reject });
     expect(await sync.save(7, payload(10))).toBe(false);
-    await replayWith(store, { postSet: reject }, null);
-    expect(store.map.get('7:row:1').failed).toBe(422);
+    await replayWith(store, { postSet: reject }, 1);
+    expect(store.map.get('u1:s7:set:row:1').failed).toBe(422);
   });
 
   it('entprellt: pro Satz nur der letzte Stand, erst beim Senden gelesen', async () => {
@@ -213,7 +229,7 @@ describe('createSetSync', () => {
     const { store, sync } = setup({ postSet: offline, postFinish: offline });
     await sync.save(7, payload(10));
     expect(await sync.finish(7, { note: 'x' })).toEqual({ queued: true });
-    expect(store.map.get('finish:7')).toMatchObject({ operation: 'finish', payload: { note: 'x' } });
+    expect(store.map.get('u1:s7:finish')).toMatchObject({ operation: 'finish', payload: { note: 'x' } });
 
     const alone = setup({ postFinish: offline });
     expect(await alone.sync.finish(7, {})).toEqual({ queued: true });
@@ -246,15 +262,15 @@ describe('v2-Ereignisse', () => {
     await sync.event(7, 'interval', { exercise_id: 'laufen', event_id: 'e-2-xxxxx', seq: 2 });
     await sync.event(7, 'rpe', { exercise_id: 'bank', rpe: null, rir: 0, event_id: 'r-1-xxxxx' });
     expect(store.map.size).toBe(2); // letzter Stand je Übung
-    await store.put({ key: 'finish:7', rev: 'f', userId: null, sessionId: 7, operation: 'finish', payload: {} });
+    await store.put({ key: 'u1:s7:finish', rev: 'f', userId: 1, sessionId: 7, operation: 'finish', payload: {} });
 
     const handlers = {
       postInterval: async (_s, p) => calls.push(`interval:${p.seq}`),
       postRpe: async (_s, p) => calls.push(`rpe:${p.rir}`),
       postFinish: async () => calls.push('finish'),
     };
-    await replayWith(store, handlers, null);
-    await replayWith(store, handlers, null);
+    await replayWith(store, handlers, 1);
+    await replayWith(store, handlers, 1);
     expect([...calls].sort()).toEqual(['finish', 'interval:2', 'rpe:0']);
     expect(calls[calls.length - 1]).toBe('finish');
     expect(store.map.size).toBe(0);

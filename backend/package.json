@@ -6,6 +6,7 @@
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
     "seed": "node seed.js",
+    "simulate:health": "node scripts/simulate-health-import.js",
     "test": "vitest run"
   },
   "dependencies": {

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
 import { activePlan } from '../sessionExercises.js';
+import { healthExport } from '../health.js';
 
 function getActivePlan(db, userId) {
   const active = activePlan(db, userId);
@@ -9,6 +10,31 @@ function getActivePlan(db, userId) {
   // v2 wird als reiner Plan exportiert (wieder importierbar), v1 unverändert.
   if (plan.schema_version === 2) return plan;
   return { ...fields, ...plan };
+}
+
+// Weitere eigene Daten, mit expliziten Spalten. Nie Zugänge oder Digests.
+const PRIVATE_TABLES = {
+  plan_pauses: 'revision_group, from_date, to_date, reason, created_at',
+  exercise_notes: 'scope, exercise_id, location, note, updated_at',
+  meal_favorites: 'name, portion, kcal, protein_g, prep_minutes, diet, tags_json, contains_json, free_from_json',
+  meal_preferences: 'diet, excluded_json',
+  milestones: 'rule, period, achieved_on',
+  training_locations: 'kind, equipment_json',
+  travel_periods: 'revision_group, location, from_date, to_date, budget, slots_json',
+  coach_consents: 'scope, granted_at',
+  coach_decisions: 'fact_id, decision, answer, until, updated_at',
+  goals: 'metric, direction, target_min, target_max, unit, baseline_value, baseline_date, start_date, end_date, archived_at',
+  plan_checkpoints: 'revision_group, week, status, measured_on, tests_json, skipped_json, answers_json',
+  exercise_priorities: 'revision_group, slot_id, priority',
+};
+
+function privateTables(db, userId) {
+  return Object.fromEntries(
+    Object.entries(PRIVATE_TABLES).map(([table, columns]) => [
+      table,
+      db.prepare(`SELECT ${columns} FROM ${table} WHERE user_id = ?`).all(userId),
+    ])
+  );
 }
 
 export function exportRouter(db) {
@@ -65,6 +91,8 @@ export function exportRouter(db) {
       exercise_rpe: rpeRows,
       max_tests: maxTests,
       measurements,
+      health: healthExport(db, userId),
+      ...privateTables(db, userId),
     });
   });
 

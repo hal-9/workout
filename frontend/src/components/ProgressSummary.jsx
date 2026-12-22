@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import Card from './ui/Card.jsx';
 import ProgressionProposals from './ProgressionProposals.jsx';
 import { parseUtc } from '../lib/dates.js';
@@ -50,19 +51,19 @@ function Consistency({ weekRecap }) {
     return <p style={muted}>Mit einem Plan siehst du hier deine Trainingstage pro Woche.</p>;
   }
   const current = weeks[weeks.length - 1];
-  const full = weeks.slice(0, -1);
+  const full = weeks.slice(0, -1).filter((w) => !w.paused);
   const met = full.filter((w) => w.total > 0 && w.done >= w.total).length;
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <p style={lead}>
-          {current.done} von {current.total} Trainingstagen diese Woche
+          {current.paused ? 'Diese Woche: Pausiert' : `${current.done} von ${current.total} Trainingstagen diese Woche`}
         </p>
         <WeekStrip weeks={weeks} />
       </div>
       {full.length > 0 && (
         <p style={muted}>
-          In {met} der letzten {full.length} Wochen alle Trainingstage geschafft.
+          {full.length === 1 ? `Vorige Woche ${met ? 'alle' : 'nicht alle'} Trainingstage geschafft.` : `In ${met} der letzten ${full.length} Wochen alle Trainingstage geschafft.`}
         </p>
       )}
     </>
@@ -95,7 +96,19 @@ function Improvement({ summary, isError }) {
   ));
 }
 
-function NextStep({ proposals }) {
+function NextStep({ proposals, next }) {
+  if (next) {
+    return (
+      <>
+        <p style={{ ...lead, fontSize: 17 }}>{next.label}</p>
+        {next.startable && (
+          <Link to="/heute" className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, marginTop: 12, borderRadius: 999, color: 'var(--text)', textDecoration: 'none', fontSize: 15, fontWeight: 600 }}>
+            Zum Termin
+          </Link>
+        )}
+      </>
+    );
+  }
   if (!proposals) return <p style={muted}>Lade…</p>;
   if (!proposals.length) {
     return (
@@ -109,20 +122,23 @@ function NextStep({ proposals }) {
 }
 
 // Kopf des Fortschritt-Tabs: drei Fragen, in fester Reihenfolge.
-export default function ProgressSummary({ weekRecap, summary, summaryError, proposals }) {
+export default function ProgressSummary({ weekRecap, summary, summaryError, proposals, next = null }) {
   return (
     <>
       <Card>
-        <h2 style={heading}>Bleibe ich dran?</h2>
+        <h2 style={heading}>Diese Woche</h2>
         <Consistency weekRecap={weekRecap} />
+        <Link to="/woche" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, marginTop: 4, color: 'var(--primary)', fontSize: 15, fontWeight: 600 }}>
+          Wochenbericht
+        </Link>
       </Card>
       <Card>
-        <h2 style={heading}>Werde ich besser?</h2>
+        <h2 style={heading}>Was hat sich verändert?</h2>
         <Improvement summary={summary} isError={summaryError} />
       </Card>
       <Card>
-        <h2 style={heading}>Was ist mein nächster Schritt?</h2>
-        <NextStep proposals={proposals} />
+        <h2 style={heading}>Nächster Schritt</h2>
+        <NextStep proposals={proposals} next={next} />
       </Card>
     </>
   );

@@ -25,6 +25,7 @@ export default function ProgressionProposals({ proposals: list, deload, bare = f
 
   function refresh() {
     queryClient.invalidateQueries({ queryKey: ['plan'] });
+    queryClient.invalidateQueries({ queryKey: ['plan-schedule'] });
     queryClient.invalidateQueries({ queryKey: ['progression-proposals'] });
   }
 
@@ -151,7 +152,7 @@ export default function ProgressionProposals({ proposals: list, deload, bare = f
                   variant="secondary"
                   onClick={() => applyMutation.mutate([p.exercise_id])}
                   disabled={busy}
-                  style={{ padding: '8px 12px', fontSize: 13, minHeight: 36 }}
+                  style={{ padding: '8px 12px', fontSize: 13, minHeight: 44 }}
                 >
                   Übernehmen
                 </Button>
@@ -161,7 +162,7 @@ export default function ProgressionProposals({ proposals: list, deload, bare = f
                 variant="ghost"
                 onClick={() => snoozeMutation.mutate([p.exercise_id])}
                 disabled={busy}
-                style={{ padding: '8px 12px', fontSize: 13, minHeight: 36 }}
+                style={{ padding: '8px 12px', fontSize: 13, minHeight: 44 }}
               >
                 {p.big_jump ? 'Beibehalten' : hint ? 'Ausblenden' : 'Nächste Woche nochmal'}
               </Button>
@@ -170,7 +171,7 @@ export default function ProgressionProposals({ proposals: list, deload, bare = f
                   variant="ghost"
                   onClick={() => unavailableMutation.mutate(p.exercise_id)}
                   disabled={busy}
-                  style={{ padding: '8px 12px', fontSize: 13, minHeight: 36 }}
+                  style={{ padding: '8px 12px', fontSize: 13, minHeight: 44 }}
                 >
                   Hab ich nicht
                 </Button>

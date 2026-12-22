@@ -1,17 +1,25 @@
 import { z } from 'zod';
 import {
+  addDays,
   blockForWeek,
   checkpointDates,
   findSlot,
   planEndDate,
   planPhaseAt,
+  localDateOf,
   planSlots,
   resolveSession,
+  scheduleAt,
+  slotsOfWeek,
   V2_MODES,
+  WEEKDAY_KEYS,
+  weekdayOf,
 } from 'shared';
 import { LIBRARY } from 'shared/library';
 import { activePlan, parseAdaptations, parseSnapshot } from './sessionExercises.js';
 import { pendingPlan, todayLocal } from './planSchedule.js';
+import { pausesFor } from './planPauses.js';
+import { withTravel } from './travel.js';
 
 // Termine, Sessions und Laufstufen der v2-Pläne. Der Server rechnet jede
 // Einheit beim Start selbst neu aus (resolveSession) und friert sie als
@@ -81,72 +89,129 @@ export function userState(db, userId, revisionGroup) {
 }
 
 function slotSessions(db, userId, revisionGroup) {
-  const rows = db
+  return db
     .prepare(
-      `SELECT id, scheduled_date, day_key, status, mode, finished_at FROM sessions
+      `SELECT id, scheduled_date, day_key, status, mode, finished_at, training_week, resolved_json FROM sessions
        WHERE user_id = ? AND revision_group = ? AND scheduled_date IS NOT NULL AND status != 'discarded'`
     )
     .all(userId, revisionGroup);
-  return new Map(rows.map((r) => [`${r.scheduled_date}|${r.day_key}`, r]));
+}
+
+const slotKey = (date, dayKey) => `${date}|${dayKey}`;
+
+/**
+ * Termine einer Revisionsgruppe. Jede Woche folgt der Revision, die an ihrem
+ * Sonntag galt — eine spätere Änderung schreibt vergangene Wochen nicht um.
+ * Erledigte Termine, die keine Revision mehr kennt, bleiben über ihren Snapshot.
+ */
+function groupSlots(db, userId, revisionGroup, timezone) {
+  const revisions = db
+    .prepare(
+      `SELECT p.json_payload, p.created_at FROM plan_schedules ps JOIN plans p ON p.id = ps.plan_id
+       WHERE ps.user_id = ? AND ps.revision_group = ? ORDER BY p.id ASC`
+    )
+    .all(userId, revisionGroup)
+    .map((r) => ({
+      plan: JSON.parse(r.json_payload),
+      since: localDateOf(new Date(`${r.created_at.replace(' ', 'T')}Z`), timezone),
+    }));
+  const slots = [];
+  const weeks = revisions.at(-1).plan.weeks;
+  for (let week = 1; week <= weeks; week += 1) {
+    const sunday = addDays(revisions.at(-1).plan.start_date, week * 7 - 1);
+    const { plan } = revisions.findLast((r) => r.since <= sunday) ?? revisions[0];
+    for (const slot of slotsOfWeek(plan, week)) {
+      const day = plan.days.find((d) => d.key === slot.day_key);
+      slots.push({ ...slot, name: day.name, focus: day.focus, weekday: day.weekday, minutes: day.minutes, status: 'open', session_id: null, mode: null, finished_at: null });
+    }
+  }
+
+  const byKey = new Map(slots.map((s) => [slotKey(s.date, s.day_key), s]));
+  const moved = [];
+  for (const row of slotSessions(db, userId, revisionGroup)) {
+    const state = {
+      status: row.status === 'finished' ? 'done' : 'active',
+      session_id: row.id,
+      mode: row.mode ?? null,
+      finished_at: row.finished_at ?? null,
+    };
+    const slot = byKey.get(slotKey(row.scheduled_date, row.day_key));
+    if (slot) Object.assign(slot, state);
+    else moved.push({ row, state });
+  }
+  for (const { row, state } of moved) {
+    // Tag nachträglich verschoben: die erledigte Einheit ersetzt ihren offenen Zwilling.
+    const twin = slots.findIndex((s) => s.week === row.training_week && s.day_key === row.day_key && !s.session_id);
+    if (twin >= 0) slots.splice(twin, 1);
+    const day = parseSnapshot(row.resolved_json)?.day;
+    slots.push({
+      date: row.scheduled_date,
+      week: row.training_week,
+      day_key: row.day_key,
+      name: day?.name ?? row.day_key,
+      focus: day?.focus ?? '',
+      weekday: WEEKDAY_KEYS[weekdayOf(row.scheduled_date)],
+      minutes: day?.minutes ?? null,
+      ...state,
+    });
+  }
+  return slots.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 function planView(db, userId, active) {
   const { plan, schedule } = active;
-  const today = todayLocal(schedule.timezone);
-  const phase = planPhaseAt(plan, today);
-  const sessions = slotSessions(db, userId, schedule.revision_group);
-  const dayByKey = new Map(plan.days.map((d) => [d.key, d]));
+  const view = scheduleAt(
+    {
+      plan_id: active.id,
+      name: plan.name,
+      revision_group: schedule.revision_group,
+      state: schedule.state,
+      start_date: plan.start_date,
+      end_date: planEndDate(plan),
+      weeks: plan.weeks,
+      timezone: schedule.timezone,
+      slots: groupSlots(db, userId, schedule.revision_group, schedule.timezone),
+      pauses: pausesFor(db, userId, schedule.revision_group),
+      checkpoints: checkpointDates(plan),
+      user_state: userState(db, userId, schedule.revision_group),
+    },
+    todayLocal(schedule.timezone)
+  );
+  return { ...withTravel(db, userId, view, plan), block: view.week ? blockForWeek(plan, view.week) : null };
+}
 
-  const slots = planSlots(plan).map((slot) => {
-    const session = sessions.get(`${slot.date}|${slot.day_key}`);
-    let status = 'open';
-    if (session?.status === 'finished') status = 'done';
-    else if (session?.status === 'active') status = 'active';
-    else if (phase.status === 'finished' || (phase.week && slot.week < phase.week)) status = 'missed';
-    else if (phase.status === 'before' || slot.week > (phase.week ?? 0)) status = 'upcoming';
-    const day = dayByKey.get(slot.day_key);
-    return {
-      ...slot,
-      name: day.name,
-      focus: day.focus,
-      weekday: day.weekday,
-      minutes: day.minutes,
-      status,
-      session_id: session?.id ?? null,
-      mode: session?.mode ?? null,
-    };
-  });
-
-  const weekSlots = phase.week ? slots.filter((s) => s.week === phase.week) : [];
-  const nextSlot =
-    weekSlots.find((s) => s.status === 'active') ??
-    weekSlots.find((s) => s.status === 'open' && s.date >= today) ??
-    weekSlots.find((s) => s.status === 'open') ??
-    slots.find((s) => s.status === 'upcoming') ??
-    null;
-
-  return {
-    plan_id: active.id,
-    name: plan.name,
-    revision_group: schedule.revision_group,
-    state: schedule.state,
-    start_date: plan.start_date,
-    end_date: planEndDate(plan),
-    weeks: plan.weeks,
-    timezone: schedule.timezone,
-    today,
-    status: phase.status,
-    week: phase.week,
-    days_until_start: phase.days_until_start,
-    block: phase.week ? blockForWeek(plan, phase.week) : null,
-    slots,
-    week_slots: weekSlots,
-    done_this_week: weekSlots.filter((s) => s.status === 'done').length,
-    planned_this_week: weekSlots.length,
-    next_slot: nextSlot,
-    checkpoints: checkpointDates(plan),
-    user_state: userState(db, userId, schedule.revision_group),
-  };
+/**
+ * Geplante Termine eines Zeitraums über alle v2-Pläne des Nutzers — nur, was ein
+ * Plan belegt. Ein abgelöster Plan gilt bis zum Start des nächsten; von einem
+ * abgebrochenen bleiben die Termine mit Session.
+ */
+export function slotsBetween(db, userId, from, to) {
+  activePlan(db, userId); // fällige Vormerkung zuerst umschalten
+  const groups = db
+    .prepare(
+      `SELECT ps.revision_group, ps.state, ps.start_date, ps.timezone, ps.weeks FROM plan_schedules ps
+       WHERE ps.user_id = ? AND ps.state IN ('active', 'finished', 'cancelled') ORDER BY ps.start_date ASC, ps.plan_id ASC`
+    )
+    .all(userId);
+  const started = groups.filter((g) => g.state !== 'cancelled');
+  return groups
+    .flatMap((group) => {
+      const next = started.find((g) => g.start_date > group.start_date);
+      const view = scheduleAt(
+        {
+          start_date: group.start_date,
+          weeks: group.weeks,
+          slots: groupSlots(db, userId, group.revision_group, group.timezone),
+          pauses: pausesFor(db, userId, group.revision_group),
+        },
+        todayLocal(group.timezone)
+      );
+      return view.slots
+        .filter((s) => s.session_id || (group.state !== 'cancelled' && (!next || s.date < next.start_date)))
+        .map((s) => ({ ...s, revision_group: group.revision_group }));
+    })
+    .filter((s) => s.date >= from && s.date <= to)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 /** GET /plan/schedule: heute gültiger v2-Plan und Vormerkung. */
@@ -191,6 +256,7 @@ function sessionPayload(db, session, resumed) {
     scheduled_date: session.scheduled_date,
     mode: session.mode,
     resolved: parseSnapshot(session.resolved_json),
+    adaptations: parseAdaptations(session.adaptations_json),
   };
 }
 
@@ -207,19 +273,8 @@ function cleanState(plan, slotDay, input, confirmed) {
   };
 }
 
-/**
- * Startet (oder setzt fort) die Session eines Termins. Liefert { status, body }.
- * 409: vor Start, abgelaufen, Termin nicht in dieser Woche, Termin erledigt.
- * 422: unbekannter Tag oder kein Termin an dem Datum.
- */
-export function startV2Session(db, userId, input, existingFor) {
-  if (input.client_request_id) {
-    const retry = db
-      .prepare('SELECT * FROM sessions WHERE user_id = ? AND client_request_id = ?')
-      .get(userId, input.client_request_id);
-    if (retry) return { status: 200, body: { ...existingFor(retry), ...sessionPayload(db, retry, true) } };
-  }
-
+// Darf dieser Termin jetzt trainiert werden?
+function checkSlot(db, userId, input) {
   const active = activePlan(db, userId);
   if (!active?.schedule || active.schema_version !== 2) {
     const pending = pendingPlan(db, userId);
@@ -243,6 +298,44 @@ export function startV2Session(db, userId, input, existingFor) {
   const slot = findSlot(plan, input.scheduled_date, input.day_key);
   if (!slot) return { status: 422, body: { error: 'no slot on this date' } };
   if (slot.week !== phase.week) return { status: 409, body: { error: 'slot not in current week' } };
+  return { status: 200, active, plan, schedule, slotDay, slot };
+}
+
+/** Snapshot, den ein Start jetzt ergäbe — ohne Schreibwirkung. */
+export function previewSnapshot(db, userId, input) {
+  const checked = checkSlot(db, userId, input);
+  if (checked.status !== 200) return checked;
+  const { active, plan, schedule, slotDay, slot } = checked;
+  const state = cleanState(plan, slotDay, input, userState(db, userId, schedule.revision_group).interval_stages);
+  const snapshot = resolveSession(plan, { scheduledDate: slot.date, dayKey: slot.day_key, mode: input.mode, state });
+  return { status: 200, revisionGroup: schedule.revision_group, snapshot: { ...snapshot, plan_id: active.id, state } };
+}
+
+/**
+ * Startet (oder setzt fort) die Session eines Termins. Liefert { status, body }.
+ * 409: vor Start, abgelaufen, Termin nicht in dieser Woche, Termin erledigt.
+ * 422: unbekannter Tag oder kein Termin an dem Datum.
+ */
+export function startV2Session(db, userId, input, existingFor, adaptations = null) {
+  if (input.client_request_id) {
+    const retry = db
+      .prepare('SELECT * FROM sessions WHERE user_id = ? AND client_request_id = ?')
+      .get(userId, input.client_request_id);
+    if (retry) return { status: 200, body: { ...existingFor(retry), ...sessionPayload(db, retry, true) } };
+  }
+
+  const checked = checkSlot(db, userId, input);
+  if (checked.status !== 200) return checked;
+  const { active, plan, schedule, slotDay, slot } = checked;
+
+  if (pausesFor(db, userId, schedule.revision_group).some((p) => p.from_date <= slot.date && slot.date <= p.to_date)) {
+    const running = db
+      .prepare(
+        `SELECT 1 FROM sessions WHERE user_id = ? AND revision_group = ? AND scheduled_date = ? AND day_key = ? AND status = 'active'`
+      )
+      .get(userId, schedule.revision_group, slot.date, slot.day_key);
+    if (!running) return { status: 409, body: { error: 'slot paused' } };
+  }
 
   const taken = db
     .prepare(
@@ -266,8 +359,8 @@ export function startV2Session(db, userId, input, existingFor) {
         db
           .prepare(
             `INSERT INTO sessions (user_id, plan_id, day_key, scheduled_date, training_week, mode, resolved_json,
-                                   client_request_id, revision_group)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                                   client_request_id, revision_group, adaptations_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(
             userId,
@@ -278,7 +371,8 @@ export function startV2Session(db, userId, input, existingFor) {
             input.mode,
             JSON.stringify(snapshot),
             input.client_request_id ?? null,
-            schedule.revision_group
+            schedule.revision_group,
+            adaptations ? JSON.stringify(adaptations) : null
           ).lastInsertRowid
       );
     })();

@@ -180,3 +180,9 @@ export function workoutProgress(mainExercises, cooldownExercises, setsByExercise
     nextOpenExercise: mainExercises.find((ex) => !isExerciseDone(rowsOf(ex))) ?? null,
   };
 }
+
+// Vorgabe fürs Workout aus /history: `targets` (letztes Mal, ggf. mit
+// übernommenem Plan-Schritt), ältere Server liefern nur `prefill`.
+export function targetSetsFor(historyRes, exerciseId) {
+  return historyRes?.targets?.[exerciseId] ?? historyRes?.prefill?.[exerciseId];
+}

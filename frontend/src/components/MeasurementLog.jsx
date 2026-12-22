@@ -9,6 +9,7 @@ import {
   measurementText,
   weightMean7,
 } from '../lib/planV2Progress.js';
+import { invalidateHealth } from '../lib/health.js';
 import { fieldInputStyle } from './ui/Field.jsx';
 import Button from './ui/Button.jsx';
 import Card from './ui/Card.jsx';
@@ -60,7 +61,8 @@ function DayForm({ date, existing }) {
   const save = useMutation({
     mutationFn: (body) => api.put(`/measurements/${date}`, body),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['measurements'] });
+      invalidateHealth(queryClient);
+      queryClient.invalidateQueries({ queryKey: ['milestones'] });
       showToast('Messwerte gespeichert');
     },
     onError: () => showToast('Speichern fehlgeschlagen', 'error'),
@@ -116,21 +118,29 @@ function DayForm({ date, existing }) {
 }
 
 // Freiwilliges Messprotokoll je lokalem Datum. Leeres Feld = nicht gemessen, 0 ist ein Wert.
-export default function MeasurementLog({ today }) {
+export default function MeasurementLog({ today, bare = false }) {
   const [date, setDate] = useState(today);
   const { data, isLoading, isError } = useQuery({
     queryKey: ['measurements'],
     queryFn: () => api.get('/measurements'),
     retry: false,
   });
-  const measurements = data?.measurements ?? [];
+  // Fehlerhafte Altwerte: sichtbar machen, aber aus Überblick und Trend halten.
+  const all = data?.measurements ?? [];
+  const flawed = all.filter((m) => m.invalid);
+  const measurements = all.filter((m) => !m.invalid?.includes('local_date')).map((m) => (m.invalid ? { ...m, ...Object.fromEntries(m.invalid.map((f) => [f, null])) } : m));
   const existing = measurements.find((m) => m.local_date === date) ?? null;
 
-  return (
-    <Card>
+  const body = (
+    <>
       <h3 style={{ margin: '0 0 4px', fontSize: 16 }}>Messwerte</h3>
       <p style={{ ...muted, marginBottom: 12 }}>Freiwillig. Leer heißt nicht gemessen — 0 ist ein Wert.</p>
       <Overview measurements={measurements} today={today} />
+      {flawed.length > 0 && (
+        <p style={{ ...muted, marginBottom: 12 }}>
+          Nicht gezählt, bitte prüfen: {flawed.map((m) => m.local_date).join(', ')}.
+        </p>
+      )}
       <label style={{ display: 'block', marginBottom: 12 }}>
         <span style={{ display: 'block', fontSize: 13, color: 'var(--muted)', marginBottom: 6 }}>Datum</span>
         <input
@@ -144,6 +154,7 @@ export default function MeasurementLog({ today }) {
       {isError && <p style={muted}>Messwerte konnten nicht geladen werden.</p>}
       {/* key: Formular neu befüllen, wenn Datum oder geladene Werte wechseln. */}
       {!isLoading && !isError && <DayForm key={`${date}|${JSON.stringify(existing)}`} date={date} existing={existing} />}
-    </Card>
+    </>
   );
+  return bare ? body : <Card>{body}</Card>;
 }

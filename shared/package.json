@@ -22,7 +22,13 @@
     "./warmupCalc": "./warmupCalc.js",
     "./library": "./library.js",
     "./bandAssist": "./bandAssist.js",
-    "./exercises.json": "./exercises.json"
+    "./exercises.json": "./exercises.json",
+    "./sessionFit": "./sessionFit.js",
+    "./healthMetrics": "./healthMetrics.js",
+    "./trends": "./trends.js",
+    "./recovery": "./recovery.js",
+    "./meals": "./meals.js",
+    "./milestones": "./milestones.js"
   },
   "dependencies": {
     "zod": "^3.23.8"

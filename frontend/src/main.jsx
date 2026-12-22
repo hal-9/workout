@@ -14,9 +14,13 @@ initTheme()
 document.addEventListener('touchstart', () => {}, { passive: true })
 
 // Akku: kein Refetch-Sturm beim Entsperren; Mutationen invalidieren gezielt.
+// networkMode always: ohne Netz soll eine Abfrage scheitern und den lokalen
+// Stand zeigen — der Standard („online“) pausiert sie, und ein Kaltstart im
+// Flugmodus bliebe für immer beim Laden stehen.
 const queryClient = new QueryClient({
   defaultOptions: {
-    queries: { staleTime: 2 * 60 * 1000, gcTime: 10 * 60 * 1000, refetchOnWindowFocus: false, retry: 1 },
+    mutations: { networkMode: 'always' },
+    queries: { networkMode: 'always', refetchOnReconnect: true, staleTime: 2 * 60 * 1000, gcTime: 10 * 60 * 1000, refetchOnWindowFocus: false, retry: 1 },
   },
 })
 

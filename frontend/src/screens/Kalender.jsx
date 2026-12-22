@@ -6,6 +6,10 @@ import { addDays, formatWeekLabel, localDateKey, mondayStart, parseUtc, toSqlUtc
 import { formatDuration } from 'shared/duration';
 import { WEEKDAYS, WEEKDAY_LABELS, assignWeekdays, doneInWeek, projectWeek, weekProgress } from '../lib/schedule.js';
 import { applyWeekOrder } from '../lib/weekOrder.js';
+import { invalidateSchedule, usePlanSchedule } from '../lib/usePlanSchedule.js';
+import { formatDayKey, weekdayShort } from '../lib/planV2Progress.js';
+import PauseDialog from '../components/PauseDialog.jsx';
+import TravelDialog from '../components/TravelDialog.jsx';
 
 import Button from '../components/ui/Button.jsx';
 import Dialog from '../components/ui/Dialog.jsx';
@@ -34,6 +38,18 @@ function CloseIcon() {
   );
 }
 
+// Zweite Zeile eines v2-Termins: Zustand in Worten, nie nur über Farbe.
+function slotNoteFor(slot, today) {
+  if (slot.status === 'paused') return 'Pausiert';
+  if (slot.status === 'missed') return 'Verpasst';
+  if (slot.status === 'active') return 'Läuft';
+  if (slot.travel) return `Unterwegs: ${slot.travel.label}`;
+  if (slot.status === 'open' && slot.date < today) return 'Noch offen';
+  if (slot.status !== 'done' || !slot.finished_at) return null;
+  const doneOn = localDateKey(parseUtc(slot.finished_at));
+  return doneOn === slot.date ? null : `Nachgeholt am ${weekdayShort(doneOn)} ${formatDayKey(doneOn)}`;
+}
+
 export default function Kalender() {
   const queryClient = useQueryClient();
   const [weeksAgo, setWeeksAgo] = useState(0);
@@ -41,6 +57,11 @@ export default function Kalender() {
   const [confirmReset, setConfirmReset] = useState(false);
 
   const { data: plan } = useQuery({ queryKey: ['plan'], queryFn: () => api.get('/plan'), retry: false });
+
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const [travelOpen, setTravelOpen] = useState(false);
+  const { schedule } = usePlanSchedule();
+  const v2 = schedule?.active_schema_version === 2 ? schedule.active : null;
 
   const weekStart = mondayStart(weeksAgo);
   const weekEnd = addDays(weekStart, 7);
@@ -67,15 +88,35 @@ export default function Kalender() {
   }
   const doneDates = doneInWeek(range?.sessions, weekStart);
 
-  // Aktuelle Woche zeigt die Projektion (Sequenz rutscht nach), vergangene Wochen den Ziel-Rhythmus.
+  // v2: feste Termine aus dem gemeinsamen Zeitplan. Wochen vor dem laufenden
+  // Plan kommen aus den damals gültigen Plänen — ohne Beleg steht dort kein Soll.
+  const mondayKey = localDateKey(weekStart);
+  const sundayKey = localDateKey(addDays(weekStart, 6));
+  const inActivePlan = Boolean(v2) && mondayKey >= v2.start_date;
+  const { data: past } = useQuery({
+    queryKey: ['plan-slots', mondayKey],
+    queryFn: () => api.get(`/plan/slots?from=${mondayKey}&to=${sundayKey}`),
+    enabled: Boolean(schedule) && !inActivePlan && weeksAgo > 0,
+    retry: false,
+  });
+  const slots = inActivePlan ? v2.slots.filter((s) => s.date >= mondayKey && s.date <= sundayKey) : past?.slots ?? [];
+  const bySlots = Boolean(v2) || slots.length > 0;
+  const due = slots.filter((s) => s.status !== 'paused');
+  const weekPaused = slots.length > 0 && due.length === 0;
+
+  // v1: Aktuelle Woche zeigt die Projektion (Sequenz rutscht nach), vergangene Wochen den Ziel-Rhythmus.
   const dueByWeekday = assignWeekdays(plan);
   const isCurrentWeek = weeksAgo === 0;
   const todayKey = localDateKey(new Date());
   // Workout-Tausch aus „Heute" (weekOrder) fließt in die Projektion der aktuellen Woche ein.
-  const projection = isCurrentWeek && plan ? projectWeek(applyWeekOrder(plan), doneDates) : null;
+  const projection = !bySlots && isCurrentWeek && plan ? projectWeek(applyWeekOrder(plan), doneDates) : null;
   const projectedByIdx = new Map((projection?.days ?? []).filter((e) => e.projectedIdx != null).map((e) => [e.projectedIdx, e]));
   const unplacedDays = (projection?.days ?? []).filter((e) => e.unplaced);
-  const progress = plan ? weekProgress(plan, doneDates) : { done: 0, total: 0 };
+  const progress = bySlots
+    ? { done: due.filter((s) => s.status === 'done').length, total: due.length }
+    : plan
+      ? weekProgress(plan, doneDates)
+      : { done: 0, total: 0 };
 
   async function resetDay() {
     try {
@@ -83,8 +124,7 @@ export default function Kalender() {
     } catch {
       return;
     }
-    queryClient.invalidateQueries({ queryKey: ['sessions-range'] });
-    queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
+    invalidateSchedule(queryClient);
     queryClient.invalidateQueries({ queryKey: ['history'] });
     setDetail(null);
     setConfirmReset(false);
@@ -95,6 +135,7 @@ export default function Kalender() {
       <header style={{ marginTop: 16, marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, letterSpacing: '-0.02em' }}>Kalender</h1>
+          {weekPaused && <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--muted)' }}>Pausiert</span>}
           {progress.total > 0 && (
             <div
               className="neu-raised"
@@ -114,9 +155,20 @@ export default function Kalender() {
         </div>
         {/* Gegenstück zum Hinweis im Plan: hier steht die angepasste Woche. */}
         <p style={{ margin: '6px 0 0', fontSize: 14, lineHeight: 1.45, color: 'var(--muted)' }}>
-          Diese Woche nach Plan und tatsächlichem Verlauf — verpasste Tage rutschen nach hinten. Die
-          übliche Wochenaufteilung steht im Plan.
+          {bySlots
+            ? 'Deine festen Termine und was du wirklich trainiert hast. Nachgeholtes zählt zum geplanten Termin.'
+            : 'Diese Woche nach Plan und tatsächlichem Verlauf — verpasste Tage rutschen nach hinten. Die übliche Wochenaufteilung steht im Plan.'}
         </p>
+        {v2 && v2.status !== 'finished' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 12 }}>
+            <Button variant="secondary" onClick={() => setPauseOpen(true)} style={{ fontSize: 14 }}>
+              {v2.pauses.some((p) => p.to_date >= v2.today) ? 'Pausen verwalten' : 'Pause eintragen'}
+            </Button>
+            <Button variant="secondary" onClick={() => setTravelOpen(true)} style={{ fontSize: 14 }}>
+              Unterwegs
+            </Button>
+          </div>
+        )}
       </header>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, margin: '0 0 16px' }}>
@@ -163,10 +215,14 @@ export default function Kalender() {
         {WEEKDAYS.map((wd, i) => {
           const date = addDays(weekStart, i);
           const dateKey = localDateKey(date);
-          const due = isCurrentWeek ? projectedByIdx.get(i) : dueByWeekday.get(wd);
+          const slot = bySlots ? slots.find((s) => s.date === dateKey) : null;
+          const due = bySlots ? slot : isCurrentWeek ? projectedByIdx.get(i) : dueByWeekday.get(wd);
           const doneSessions = byDate.get(dateKey) ?? [];
           const isToday = isCurrentWeek && dateKey === todayKey;
-          const isNext = isCurrentWeek && due && due.key === projection?.nextKey;
+          const isNext = bySlots
+            ? Boolean(slot && v2?.next_slot?.date === slot.date && v2.next_slot.day_key === slot.day_key)
+            : isCurrentWeek && due && due.key === projection?.nextKey;
+          const slotNote = slot && !isNext ? slotNoteFor(slot, v2?.today ?? todayKey) : null;
           return (
             <li
               key={wd}
@@ -201,6 +257,7 @@ export default function Kalender() {
                     <div style={{ fontSize: 15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {due.name}
                     </div>
+                    {slotNote && <div style={{ fontSize: 13, color: 'var(--muted)' }}>{slotNote}</div>}
                     {isNext && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--muted)' }}>
                         <span
@@ -252,7 +309,10 @@ export default function Kalender() {
                       }}
                     >
                       <Icon name="check" size={15} style={{ color: 'var(--success)' }} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.day_name}</span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {s.day_name}
+                        {s.scheduled_date && s.scheduled_date !== dateKey && ` · für ${weekdayShort(s.scheduled_date)}`}
+                      </span>
                     </span>
                   </button>
                 ))}
@@ -297,6 +357,9 @@ export default function Kalender() {
           </Link>
         </div>
       )}
+
+      {v2 && travelOpen && <TravelDialog active={v2} onClose={() => setTravelOpen(false)} />}
+      {v2 && pauseOpen && <PauseDialog active={v2} open onClose={() => setPauseOpen(false)} />}
 
       <Dialog open={Boolean(detail)} onClose={() => setDetail(null)} ariaLabel={detail?.day_name}>
         {detail && (

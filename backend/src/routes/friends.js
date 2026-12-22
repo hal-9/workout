@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth } from '../auth.js';
 import { normalizeEmail } from '../accounts.js';
 import { listFriends, findEdge } from '../friends.js';
+import { dropSharedChallenges } from '../challenges.js';
 
 const requestSchema = z.object({ email: z.string().email() });
 
@@ -107,7 +108,10 @@ export function friendsRouter(db) {
       return res.status(404).json({ error: 'not found' });
     }
 
-    db.prepare('DELETE FROM friendships WHERE id = ?').run(edge.id);
+    db.transaction(() => {
+      db.prepare('DELETE FROM friendships WHERE id = ?').run(edge.id);
+      dropSharedChallenges(db, req.user.id, otherId);
+    })();
     res.status(204).end();
   });
 
