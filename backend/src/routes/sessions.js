@@ -170,10 +170,13 @@ const adaptationsSchema = z.object({
 });
 
 const readinessSchema = z.object({
-  energy: z.number().int().min(1).max(5),
-  soreness: z.number().int().min(1).max(5),
+  // Alles freiwillig. 1 = schlecht … 5 = sehr gut; Muskelkater 1 = keiner … 5 = sehr stark.
+  energy: z.number().int().min(1).max(5).optional(),
+  soreness: z.number().int().min(1).max(5).optional(),
+  wellbeing: z.number().int().min(1).max(5).optional(),
+  pain: z.boolean().optional(),
   time_available_min: z.number().int().min(15).max(180).optional(),
-});
+}).refine((r) => Object.values(r).some((v) => v !== undefined), 'Mindestens eine Angabe');
 
 // Eigene Session des Nutzers laden. Antwortet selbst mit 404 und liefert dann null.
 function ownSession(db, req, res) {

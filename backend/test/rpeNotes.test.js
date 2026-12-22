@@ -160,6 +160,9 @@ describe('RPE und Notizen', () => {
         .send({ note: 'Wenig geschlafen' });
 
       const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
+      // Freitext geht nur mit Einwilligung in den Prompt.
+      expect(buildAggregate(db, session, plan()).aggregate.current_session.note).toBeUndefined();
+      db.prepare("INSERT INTO coach_consents (user_id, scope) VALUES (?, 'session_notes')").run(session.user_id);
       const { aggregate } = buildAggregate(db, session, plan());
 
       expect(aggregate.current_session.note).toBe('Wenig geschlafen');

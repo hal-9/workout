@@ -123,10 +123,11 @@ function lastNormalByExercise(db, userId, revisionGroup) {
   return { byExercise, slotVariant };
 }
 
-function v2Proposals(db, userId, row) {
+/** `at` überschreibt Woche und Länge — für den Folgeblock gilt die Schlusssperre nicht. */
+export function v2Proposals(db, userId, row, at = null) {
   const { plan, schedule } = row;
   const phase = planPhaseAt(plan, todayLocal(schedule.timezone));
-  const week = phase.week ?? 0;
+  const week = at?.week ?? phase.week ?? 0;
   const { byExercise, slotVariant } = lastNormalByExercise(db, userId, schedule.revision_group);
   const unavailable = unavailableSet(db, userId);
   const current = new Map(allPlanExercises(plan).map((e) => [e.id, e]));
@@ -146,7 +147,7 @@ function v2Proposals(db, userId, row) {
       dumbbells: plan.dumbbells_kg,
       unavailable,
       week,
-      weeks: plan.weeks,
+      weeks: at?.weeks ?? plan.weeks,
     });
     if (!proposal) continue;
     // Schon übernommen (Plan steht bereits höher): nicht noch einmal anbieten.

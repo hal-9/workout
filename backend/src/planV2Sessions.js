@@ -19,6 +19,7 @@ import { LIBRARY } from 'shared/library';
 import { activePlan, parseAdaptations, parseSnapshot } from './sessionExercises.js';
 import { pendingPlan, todayLocal } from './planSchedule.js';
 import { pausesFor } from './planPauses.js';
+import { withTravel } from './travel.js';
 
 // Termine, Sessions und Laufstufen der v2-Pläne. Der Server rechnet jede
 // Einheit beim Start selbst neu aus (resolveSession) und friert sie als
@@ -176,7 +177,7 @@ function planView(db, userId, active) {
     },
     todayLocal(schedule.timezone)
   );
-  return { ...view, block: view.week ? blockForWeek(plan, view.week) : null };
+  return { ...withTravel(db, userId, view, plan), block: view.week ? blockForWeek(plan, view.week) : null };
 }
 
 /**

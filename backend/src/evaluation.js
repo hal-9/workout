@@ -1,7 +1,8 @@
-import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
+import { consents } from './consents.js';
 import { formatDuration } from 'shared/duration';
 import { bestsForExercise, detectNewRecords, sessionMetrics } from 'shared/records';
+import { generateJson } from './gemini.js';
 import { finishedSessions, parseAdaptations, sessionContents, sessionExerciseMeta } from './sessionExercises.js';
 
 export const MODEL = 'gemini-3.5-flash-lite';
@@ -239,7 +240,12 @@ function sessionDurationMin(db, session) {
   return Math.round((end - start) / 60000);
 }
 
-export function buildAggregate(db, session, plan) {
+/**
+ * Alles, was ein Modell zu einer Session sieht. Freitext und Gesundheitskontext
+ * (Tagesform, Körpergewicht) nur mit eigener Einwilligung; Übungsnotizen,
+ * Pausengründe, Ernährung und Schlaf stehen nie darin.
+ */
+export function buildAggregate(db, session, plan, allowed = consents(db, session.user_id)) {
   // v2: Snapshot der Session (auch short/light), sonst der Plantag.
   const day = sessionContents(db, session).day ?? plan.days.find((d) => d.key === session.day_key);
   const adaptations = parseAdaptations(session.adaptations_json);
@@ -307,17 +313,17 @@ export function buildAggregate(db, session, plan) {
     previous_sessions: prevRows.map((s) => ({
       date: s.started_at.slice(0, 10),
       exercises: formatExerciseSets(db, s.id, exerciseMeta),
-      note: s.note || undefined,
+      note: (allowed.session_notes && s.note) || undefined,
     })),
   };
 
   const durationMin = sessionDurationMin(db, session);
   if (durationMin != null) aggregate.duration_display = formatDuration(durationMin * 60);
 
-  if (session.note) aggregate.current_session.note = session.note;
+  if (session.note && allowed.session_notes) aggregate.current_session.note = session.note;
   if (adaptations?.light) aggregate.light_version = true;
 
-  if (session.readiness_json) {
+  if (session.readiness_json && allowed.health_context) {
     try {
       const { energy, soreness } = JSON.parse(session.readiness_json);
       aggregate.readiness = { energy, soreness };
@@ -326,7 +332,7 @@ export function buildAggregate(db, session, plan) {
     }
   }
 
-  const bodyweightLog = db
+  const bodyweightLog = !allowed.health_context ? [] : db
     .prepare(
       `SELECT date, value FROM max_tests WHERE user_id = ? AND kind = 'bodyweight'
        ORDER BY date DESC LIMIT 5`
@@ -349,41 +355,27 @@ export async function runEvaluation(db, sessionId) {
   const session = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sessionId);
   const planRow = db.prepare('SELECT json_payload FROM plans WHERE id = ?').get(session.plan_id);
   const plan = JSON.parse(planRow.json_payload);
-  const { aggregate, exerciseMeta } = buildAggregate(db, session, plan);
+  const allowed = consents(db, session.user_id);
+  const { aggregate, exerciseMeta } = buildAggregate(db, session, plan, allowed);
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
+  if (!allowed.session_ai) {
+    fail(db, sessionId, 'KI-Auswertung ist abgeschaltet');
+    return;
+  }
+  if (!process.env.GEMINI_API_KEY) {
     fail(db, sessionId, 'GEMINI_API_KEY not configured');
     return;
   }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMEOUT_MS));
-    const response = await Promise.race([
-      ai.models.generateContent({
-        model: MODEL,
-        contents: JSON.stringify(aggregate),
-        config: {
-          systemInstruction: SYSTEM_PROMPT,
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
-          responseMimeType: 'application/json',
-          responseSchema: RESPONSE_SCHEMA,
-        },
-      }),
-      timeout,
-    ]);
-
-    if (response.candidates?.[0]?.finishReason === 'MAX_TOKENS') {
-      throw new Error('Antwort abgeschnitten (MAX_TOKENS)');
-    }
-
-    let raw;
-    try {
-      raw = JSON.parse(response.text);
-    } catch {
-      throw new Error('Antwort war kein gültiges JSON');
-    }
+    const raw = await generateJson({
+      model: MODEL,
+      system: SYSTEM_PROMPT,
+      content: aggregate,
+      schema: RESPONSE_SCHEMA,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      timeoutMs: TIMEOUT_MS,
+    });
     const summary = normalizeSummary(raw, exerciseMeta);
 
     db.prepare(

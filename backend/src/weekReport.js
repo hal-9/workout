@@ -216,4 +216,4 @@ export function buildTrends(db, userId, range) {
   };
 }
 
-export { strengthFacts, exposures };
+export { exposures, runs, strengthFacts };
