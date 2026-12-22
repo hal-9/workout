@@ -29,7 +29,7 @@ export function historyRouter(db) {
       .split(',')
       .map((id) => id.trim())
       .filter(Boolean)
-      .slice(0, 30);
+      .slice(0, 40);
     const planIds = new Set(day.exercises.map((ex) => ex.id));
     const wanted = [...day.exercises, ...extraIds.filter((id) => !planIds.has(id)).map((id) => ({ id }))];
 
@@ -45,7 +45,7 @@ export function historyRouter(db) {
        LIMIT 1`
     );
     const setsStmt = db.prepare(
-      `SELECT set_number, reps, weight_kg, duration_s, band_count, band_kg FROM set_logs
+      `SELECT set_number, reps, weight_kg, duration_s, band_count, band_kg, load_kg, band_label FROM set_logs
        WHERE session_id = ? AND exercise_id = ? ORDER BY set_number`
     );
     const planStmt = db.prepare('SELECT json_payload FROM plans WHERE id = ? AND user_id = ?');
@@ -84,7 +84,7 @@ export function historyRouter(db) {
       const ids = recentSessionRows.map((s) => s.id);
       const rows = db
         .prepare(
-          `SELECT session_id, exercise_id, set_number, reps, weight_kg, duration_s, band_count, band_kg FROM set_logs
+          `SELECT session_id, exercise_id, set_number, reps, weight_kg, duration_s, band_count, band_kg, load_kg FROM set_logs
            WHERE session_id IN (${ids.map(() => '?').join(',')}) ORDER BY exercise_id, set_number`
         )
         .all(...ids);

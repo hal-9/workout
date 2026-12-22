@@ -1,4 +1,4 @@
-import { parseTargetReps } from './exerciseProgress.js';
+import { allPlanExercises, parseTargetReps } from './exerciseProgress.js';
 
 // Vorgabe fürs nächste Workout einer Übung: grundsätzlich exakt das, was beim
 // letzten Mal geloggt wurde — pro Satz, pro Seite (15/13/12 bleibt 15/13/12).
@@ -49,9 +49,5 @@ export function nextTargets(lastSets = [], exerciseNow, exerciseThen) {
 }
 
 export function findPlanExercise(plan, exerciseId) {
-  for (const day of plan?.days ?? []) {
-    const hit = day.exercises?.find((e) => e.id === exerciseId);
-    if (hit) return hit;
-  }
-  return null;
+  return allPlanExercises(plan).find((e) => e.id === exerciseId) ?? null;
 }

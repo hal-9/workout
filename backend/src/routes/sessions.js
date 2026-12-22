@@ -4,13 +4,26 @@ import { requireAuth } from '../auth.js';
 import { detectNewRecords } from 'shared/records';
 import { MODEL, runEvaluation } from '../evaluation.js';
 import { notifyFriendsOfFinish } from '../push.js';
-import { exerciseSchema } from 'shared';
-import { activePlan, finishedSessions, parseAdaptations, sessionContents } from '../sessionExercises.js';
+import { exerciseSchema, planPhaseAt, slotsOfWeek } from 'shared';
+import { allPlanExercises } from 'shared/exerciseProgress';
+import { activePlan, finishedSessions, parseAdaptations, parseSnapshot, sessionContents } from '../sessionExercises.js';
+import {
+  confirmIntervalStages,
+  intervalProgressFor,
+  intervalSchema,
+  knownExerciseId,
+  reresolveSession,
+  resolveSchema,
+  saveIntervalProgress,
+  startSchema,
+  startV2Session,
+} from '../planV2Sessions.js';
+import { todayLocal } from '../planSchedule.js';
 
 function setLogsForSession(db, sessionId) {
   return db
     .prepare(
-      'SELECT exercise_id, set_number, reps, weight_kg, duration_s, set_type, superset_group, band_count, band_kg FROM set_logs WHERE session_id = ? ORDER BY set_number'
+      'SELECT exercise_id, set_number, reps, weight_kg, duration_s, set_type, superset_group, band_count, band_kg, load_kg, band_label, distance_m FROM set_logs WHERE session_id = ? ORDER BY set_number'
     )
     .all(sessionId);
 }
@@ -51,11 +64,8 @@ function makeExerciseResolver(db) {
   return function exerciseDef(planId, exerciseId) {
     if (!byPlan.has(planId)) {
       const planRow = db.prepare('SELECT json_payload FROM plans WHERE id = ?').get(planId);
-      const days = planRow ? JSON.parse(planRow.json_payload).days : [];
-      byPlan.set(
-        planId,
-        new Map(days.flatMap((d) => (d.exercises ?? []).map((ex) => [ex.id, ex])))
-      );
+      const plan = planRow ? JSON.parse(planRow.json_payload) : null;
+      byPlan.set(planId, new Map(allPlanExercises(plan).map((ex) => [ex.id, ex])));
     }
     const ex = byPlan.get(planId).get(exerciseId);
     if (!ex) return { id: exerciseId };
@@ -100,7 +110,9 @@ const setKeySchema = z.object({
 const rpeSchema = z.object({
   exercise_id: z.string().min(1),
   rpe: z.number().int().min(1).max(10).nullable(),
+  // RIR 0–5 = Anstrengung des letzten Arbeitssatzes; null = unbekannt (≠ 0).
   rir: z.number().int().min(0).max(5).nullable().optional(),
+  event_id: z.string().max(100).optional(),
 });
 
 const finishSchema = z.object({
@@ -121,6 +133,10 @@ const setSchema = setKeySchema
     // Band-Unterstützung (Klimmzug mit Band): Anzahl Bänder + Nennwert je Band.
     band_count: z.number().int().min(0).nullable().optional(),
     band_kg: z.number().positive().nullable().optional(),
+    // v2: Last bei Zeitübungen (Tragen, je Hand bzw. Gerät), Bandkennung, Distanz.
+    load_kg: z.number().positive().max(1000).nullable().optional(),
+    band_label: z.string().max(40).nullable().optional(),
+    distance_m: z.number().int().min(0).max(100000).nullable().optional(),
   })
   .refine((data) => (data.reps !== null) !== (data.duration_s !== null), {
     message: 'exactly one of reps/duration_s must be set',
@@ -186,6 +202,14 @@ function groupSetsByExercise(logs) {
   return byExercise;
 }
 
+// Alter Client ohne Termin: offener Termin der laufenden Woche zu day_key.
+function planSlotsForWeek(active, dayKey) {
+  const today = todayLocal(active.schedule.timezone);
+  const phase = planPhaseAt(active.plan, today);
+  if (phase.status !== 'running') return null;
+  return slotsOfWeek(active.plan, phase.week).find((s) => s.day_key === dayKey) ?? null;
+}
+
 export function sessionsRouter(db) {
   const router = Router();
   router.use(requireAuth(db));
@@ -197,6 +221,7 @@ export function sessionsRouter(db) {
     const rows = db
       .prepare(
         `SELECT sessions.id, sessions.plan_id, sessions.day_key, sessions.finished_at,
+                sessions.mode, sessions.scheduled_date,
                 evaluations.status AS evaluation_status
          FROM sessions
          LEFT JOIN evaluations ON evaluations.session_id = sessions.id
@@ -214,11 +239,14 @@ export function sessionsRouter(db) {
       day_name: dayName(r.plan_id, r.day_key),
       finished_at: r.finished_at,
       evaluation_status: r.evaluation_status ?? null,
+      mode: r.mode ?? null,
+      scheduled_date: r.scheduled_date ?? null,
     }));
 
     const activeRow = db
       .prepare(
-        `SELECT id, day_key, started_at, note, adaptations_json, readiness_json FROM sessions
+        `SELECT id, plan_id, day_key, started_at, note, adaptations_json, readiness_json,
+                scheduled_date, mode, resolved_json, revision_group FROM sessions
          WHERE user_id = ? AND status = 'active'
          ORDER BY started_at DESC LIMIT 1`
       )
@@ -235,6 +263,12 @@ export function sessionsRouter(db) {
           note: activeRow.note ?? null,
           adaptations: activeRow.adaptations_json ? JSON.parse(activeRow.adaptations_json) : null,
           readiness: activeRow.readiness_json ? JSON.parse(activeRow.readiness_json) : null,
+          plan_id: activeRow.plan_id,
+          scheduled_date: activeRow.scheduled_date ?? null,
+          mode: activeRow.mode ?? null,
+          revision_group: activeRow.revision_group ?? null,
+          resolved: parseSnapshot(activeRow.resolved_json),
+          interval_progress: activeRow.resolved_json ? intervalProgressFor(db, activeRow.id) : [],
         }
       : null;
 
@@ -307,8 +341,31 @@ export function sessionsRouter(db) {
 
   router.post('/sessions', (req, res) => {
     const { day_key } = req.body || {};
+    const existingFor = (session) => ({
+      set_logs: setLogsForSession(db, session.id),
+      rpe: rpeForSession(db, session.id),
+      note: session.note ?? null,
+      interval_progress: intervalProgressFor(db, session.id),
+    });
 
     const active = activePlan(db, req.user.id);
+    const v2Request = req.body?.scheduled_date !== undefined || req.body?.plan_id !== undefined;
+    if (v2Request || active?.schema_version === 2) {
+      let body = req.body ?? {};
+      // Alter Client (nur day_key) bei aktivem v2-Plan: Termin dieser Woche ableiten.
+      if (!v2Request && active?.schedule) {
+        const slot = planSlotsForWeek(active, day_key);
+        if (!slot) return res.status(409).json({ error: 'no open slot for day_key' });
+        body = { plan_id: active.id, scheduled_date: slot.date, day_key };
+      }
+      const parsed = startSchema.safeParse(body);
+      if (!parsed.success) {
+        return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
+      }
+      const result = startV2Session(db, req.user.id, parsed.data, existingFor);
+      return res.status(result.status).json(result.body);
+    }
+
     if (!active) {
       return res.status(409).json({ error: 'no active plan' });
     }
@@ -358,17 +415,21 @@ export function sessionsRouter(db) {
     if (!result.success) {
       return res.status(422).json({ error: 'validation failed', details: result.error.issues });
     }
-    const { exercise_id, set_number, reps, weight_kg, duration_s, set_type, superset_group, band_count, band_kg } = result.data;
+    const { exercise_id, set_number, reps, weight_kg, duration_s, set_type, superset_group, band_count, band_kg, load_kg, band_label, distance_m } = result.data;
+    if (!knownExerciseId(session, exercise_id)) {
+      return res.status(422).json({ error: 'unknown exercise_id' });
+    }
 
     db.prepare(
-      `INSERT INTO set_logs (session_id, exercise_id, set_number, reps, weight_kg, duration_s, set_type, superset_group, band_count, band_kg)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO set_logs (session_id, exercise_id, set_number, reps, weight_kg, duration_s, set_type, superset_group, band_count, band_kg, load_kg, band_label, distance_m)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (session_id, exercise_id, set_number)
        DO UPDATE SET reps = excluded.reps, weight_kg = excluded.weight_kg,
          duration_s = excluded.duration_s, set_type = excluded.set_type,
          superset_group = excluded.superset_group, band_count = excluded.band_count,
-         band_kg = excluded.band_kg, updated_at = datetime('now')`
-    ).run(session.id, exercise_id, set_number, reps, weight_kg, duration_s, set_type ?? 'working', superset_group ?? null, band_count ?? null, band_kg ?? null);
+         band_kg = excluded.band_kg, load_kg = excluded.load_kg, band_label = excluded.band_label,
+         distance_m = excluded.distance_m, updated_at = datetime('now')`
+    ).run(session.id, exercise_id, set_number, reps, weight_kg, duration_s, set_type ?? 'working', superset_group ?? null, band_count ?? null, band_kg ?? null, load_kg ?? null, band_label ?? null, distance_m ?? null);
 
     res.json({ ok: true });
   });
@@ -398,9 +459,9 @@ export function sessionsRouter(db) {
     if (!result.success) {
       return res.status(422).json({ error: 'validation failed', details: result.error.issues });
     }
-    const { exercise_id, rpe, rir } = result.data;
+    const { exercise_id, rpe, rir, event_id } = result.data;
 
-    if (rpe === null) {
+    if (rpe === null && (rir === null || rir === undefined)) {
       db.prepare('DELETE FROM exercise_rpe WHERE session_id = ? AND exercise_id = ?').run(
         session.id,
         exercise_id
@@ -409,10 +470,10 @@ export function sessionsRouter(db) {
     }
 
     db.prepare(
-      `INSERT INTO exercise_rpe (session_id, exercise_id, rpe, rir) VALUES (?, ?, ?, ?)
+      `INSERT INTO exercise_rpe (session_id, exercise_id, rpe, rir, event_id) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (session_id, exercise_id)
-       DO UPDATE SET rpe = excluded.rpe, rir = excluded.rir, updated_at = datetime('now')`
-    ).run(session.id, exercise_id, rpe, rir ?? null);
+       DO UPDATE SET rpe = excluded.rpe, rir = excluded.rir, event_id = excluded.event_id, updated_at = datetime('now')`
+    ).run(session.id, exercise_id, rpe, rir ?? null, event_id ?? null);
 
     res.json({ ok: true, rpe, rir: rir ?? null });
   });
@@ -441,6 +502,22 @@ export function sessionsRouter(db) {
       return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
     }
 
+    // v2: Modus läuft über /resolve; Tausch nur für Slots ohne geloggte Sätze.
+    if (session.resolved_json) {
+      if (parsed.data.light !== undefined) return res.status(422).json({ error: 'use /resolve for mode' });
+      const logged = new Set(
+        db.prepare('SELECT DISTINCT exercise_id FROM set_logs WHERE session_id = ?').all(session.id).map((r) => r.exercise_id)
+      );
+      const previous = new Map((parseAdaptations(session.adaptations_json)?.replaced ?? []).map((r) => [r.original_id, r]));
+      for (const entry of parsed.data.replaced ?? []) {
+        const before = previous.get(entry.original_id);
+        const changed = !before || before.exercise?.id !== entry.exercise.id;
+        if (changed && (logged.has(entry.original_id) || (before && logged.has(before.exercise?.id)))) {
+          return res.status(409).json({ error: 'slot has logs', slot_id: entry.original_id });
+        }
+      }
+    }
+
     // Flach mergen: „leichte Version" und Übungs-Tausch werden unabhängig
     // voneinander geschickt und dürfen sich nicht gegenseitig löschen.
     const merged = { ...(parseAdaptations(session.adaptations_json) ?? {}), ...parsed.data };
@@ -460,6 +537,28 @@ export function sessionsRouter(db) {
     const json = JSON.stringify(parsed.data);
     db.prepare('UPDATE sessions SET readiness_json = ? WHERE id = ?').run(json, session.id);
     res.json({ ok: true, readiness: parsed.data });
+  });
+
+  router.post('/sessions/:id/resolve', (req, res) => {
+    const session = activeSession(db, req, res);
+    if (!session) return;
+    const parsed = resolveSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
+    }
+    const result = reresolveSession(db, session, parsed.data);
+    res.status(result.status).json(result.body);
+  });
+
+  router.post('/sessions/:id/interval', (req, res) => {
+    const session = activeSession(db, req, res);
+    if (!session) return;
+    const parsed = intervalSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
+    }
+    const result = saveIntervalProgress(db, session, parsed.data);
+    res.status(result.status).json(result.body);
   });
 
   router.post('/sessions/:id/finish', (req, res) => {
@@ -509,6 +608,7 @@ export function sessionsRouter(db) {
           `INSERT INTO evaluations (session_id, model, status) VALUES (?, ?, 'pending')`
         ).run(session.id, MODEL);
       }
+      confirmIntervalStages(db, session);
     })();
 
     if (logs.length > 0) {
@@ -524,7 +624,11 @@ export function sessionsRouter(db) {
       })),
     };
 
-    const new_records = detectNewRecords({ days: [{ exercises: [...exercises.values()] }] }, currentSets, previousSessions);
+    // light/short zählen als Termin, aber nicht für Rekorde (keine doppelten PRs aus Kurz-IDs).
+    const countsForRecords = (session.mode ?? 'normal') === 'normal';
+    const new_records = countsForRecords
+      ? detectNewRecords({ days: [{ exercises: [...exercises.values()] }] }, currentSets, previousSessions)
+      : [];
 
     res.json({ session_id: session.id, summary, evaluation: logs.length > 0, new_records });
   });

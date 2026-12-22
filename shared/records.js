@@ -1,4 +1,4 @@
-import { isCooldown } from './exerciseProgress.js';
+import { allPlanExercises, isCooldown } from './exerciseProgress.js';
 import { workingSets } from './setTypes.js';
 
 // Epley-Formel — Schätzung des Einer-Maximums aus einem Arbeitssatz.
@@ -93,11 +93,9 @@ export function pickRecord(exercise, current, previous) {
 
 export function exercisesByIdFromPlan(plan) {
   const map = new Map();
-  for (const day of plan?.days ?? []) {
-    for (const ex of day.exercises ?? []) {
-      if (isCooldown(ex)) continue;
-      map.set(ex.id, ex);
-    }
+  for (const ex of allPlanExercises(plan)) {
+    if (isCooldown(ex)) continue;
+    map.set(ex.id, ex);
   }
   return map;
 }
