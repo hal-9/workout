@@ -8,3 +8,5 @@ dist/
 deploy/frontend-dist/
 deploy/data/
 .DS_Store
+test-results/
+playwright-report/

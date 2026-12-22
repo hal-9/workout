@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { V2_TIMEZONE, localDateOf, scheduleAt } from 'shared';
 import { api } from '../api.js';
-import { cacheGet, cacheSet, isOfflineError } from './offlineCache.js';
+import { cacheSet, cachedFallback } from './offlineCache.js';
 
 export const SCHEDULE_KEY = ['plan-schedule'];
 
@@ -34,7 +34,7 @@ export function usePlanSchedule({ enabled = true } = {}) {
     if (query.data) cacheSet('plan-schedule', query.data);
   }, [query.data]);
 
-  const known = query.data ?? (isOfflineError(query.error) ? cacheGet('plan-schedule') : null);
+  const known = query.data ?? cachedFallback(query, 'plan-schedule');
   const loadedDay = known?.active?.today ?? known?.today;
   useEffect(() => {
     if (!loadedDay) return undefined;

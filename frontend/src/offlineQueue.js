@@ -226,6 +226,10 @@ export async function replayWith(store, handlers, userId, { sessionId } = {}) {
   return { retry: false, stopped: null, finished };
 }
 
+/** Feuert, wenn etwas offen bleibt oder abgelehnt wurde — für die Statusanzeige. */
+export const QUEUE_CHANGED_EVENT = 'lilief-queue-changed';
+const announce = (type, detail) => globalThis.window?.dispatchEvent(new CustomEvent(type, { detail }));
+
 /** Feuert, wenn die Warteschlange offline beendete Workouts abgeschlossen hat. */
 export const QUEUE_FINISHED_EVENT = 'lilief-queue-finished';
 
@@ -247,8 +251,9 @@ async function runSync(handlers, store) {
   try {
     const outcome = await withLock('lilief-queue-replay', () => replayWith(store, handlers, currentUserId));
     if (outcome.finished.length) {
-      globalThis.window?.dispatchEvent(new CustomEvent(QUEUE_FINISHED_EVENT, { detail: outcome.finished }));
+      announce(QUEUE_FINISHED_EVENT, outcome.finished);
     }
+    announce(QUEUE_CHANGED_EVENT);
     if (outcome.stopped === 'retry' || outcome.stopped === 'offline') scheduleRetry(handlers, store);
     else retryAttempt = 0;
     return outcome;
@@ -304,6 +309,7 @@ export function createSetSync({ store = idbStore, handlers = defaultHandlers, on
           if (!entry.key) throw err;
           if (isRejection(err)) await store.markFailed(entry.key, entry.rev, err.status);
           else if (err.status !== 401) scheduleRetry(handlers, store);
+          announce(QUEUE_CHANGED_EVENT);
           return false;
         }
         if (entry.key) await store.removeIfUnchanged(entry.key, entry.rev);
@@ -376,6 +382,7 @@ export function createSetSync({ store = idbStore, handlers = defaultHandlers, on
         }
         await persist(userId, sessionId, 'finish', payload);
         scheduleRetry(handlers, store);
+        announce(QUEUE_CHANGED_EVENT);
         return { queued: true };
       });
     },

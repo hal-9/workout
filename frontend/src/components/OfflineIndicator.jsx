@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { QUEUE_FINISHED_EVENT, discardFailedEntries, getQueueCounts, retryFailedEntries, syncQueue } from '../offlineQueue.js';
+import { QUEUE_CHANGED_EVENT, discardFailedEntries, getQueueCounts, retryFailedEntries, syncQueue } from '../offlineQueue.js';
 
 export default function OfflineIndicator() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -39,11 +39,11 @@ export default function OfflineIndicator() {
       setIsOnline(false);
     }
 
-    window.addEventListener(QUEUE_FINISHED_EVENT, refreshPending);
+    window.addEventListener(QUEUE_CHANGED_EVENT, refreshPending);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
-      window.removeEventListener(QUEUE_FINISHED_EVENT, refreshPending);
+      window.removeEventListener(QUEUE_CHANGED_EVENT, refreshPending);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };

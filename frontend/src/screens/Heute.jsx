@@ -13,7 +13,7 @@ import ExerciseDetailSheet from '../components/ExerciseDetailSheet.jsx';
 import MuscleModal from '../components/MuscleModal.jsx';
 import { WEEKDAYS, WEEKDAY_LABELS, doneInWeek, projectWeek, weekProgress, todayWeekday } from '../lib/schedule.js';
 import { estimateWorkoutSeconds, formatEstimate } from '../lib/workoutEstimate.js';
-import { cacheGet, cacheSet, isOfflineError } from '../lib/offlineCache.js';
+import { cacheGet, cacheSet, cachedFallback, isOfflineError } from '../lib/offlineCache.js';
 import { clearResumeState, loadResumeState, saveResumeState } from '../lib/workoutResume.js';
 import { applyWeekOrder, clearWeekOrder, hasWeekOrder, swapWorkout } from '../lib/weekOrder.js';
 import { lightenExercise } from '../lib/lightMode.js';
@@ -116,8 +116,8 @@ export default function Heute() {
   }, [recentQuery.data]);
 
   // Ohne Netz zählt der letzte bekannte Stand — ein 404/500 vom Server nicht.
-  const cachedPlan = isOfflineError(planQuery.error) ? cacheGet('plan') : null;
-  const cachedRecent = isOfflineError(recentQuery.error) ? cacheGet('sessions-recent') : null;
+  const cachedPlan = cachedFallback(planQuery, 'plan');
+  const cachedRecent = cachedFallback(recentQuery, 'sessions-recent');
   const plan = planQuery.data ?? cachedPlan;
   const recent = recentQuery.data ?? cachedRecent;
   // v2: Termine, Woche und Nutzerstand (Laufstufe, Varianten) kommen vom Server.
@@ -125,7 +125,8 @@ export default function Heute() {
   const { schedule } = usePlanSchedule();
   const v2View = isV2 ? schedule?.active ?? null : null;
   const planLoading = planQuery.isLoading && !cachedPlan;
-  const planError = planQuery.isError && !cachedPlan;
+  // 404 heißt „noch kein Plan“ (oder nur vorgemerkt), kein Ladefehler.
+  const planError = planQuery.isError && !cachedPlan && planQuery.error.status !== 404;
   const refetchPlan = planQuery.refetch;
   // Bestwerte vor dieser Session — für die Rekord-Vorschau in der Übungskarte.
   const { data: stats } = useQuery({ queryKey: ['stats'], queryFn: () => api.get('/stats'), retry: false });
@@ -1731,7 +1732,11 @@ export default function Heute() {
       )}
 
       {rest.active && !focusExercise && (
-        <RestTimerBar timerState={rest.state} onSkip={rest.skip} onChange={rest.set} />
+        <>
+          {/* Platz, damit die fixe Leiste am Seitenende nichts verdeckt. */}
+          <div aria-hidden="true" style={{ height: 96 }} />
+          <RestTimerBar timerState={rest.state} onSkip={rest.skip} onChange={rest.set} />
+        </>
       )}
 
       <SlotDialog

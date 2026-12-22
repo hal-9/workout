@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import { createSetSync, getQueuedSets } from '../offlineQueue.js';
-import { cacheGet, cacheSet, isOfflineError } from './offlineCache.js';
+import { cacheSet, cachedFallback } from './offlineCache.js';
 
 const KEY = ['exercise-notes'];
 const same = (a, b) => a.exercise_id === b.exercise_id && a.location === b.location;
@@ -31,7 +31,7 @@ async function loadNotes() {
 export function useExerciseNotes(revisionGroup = null) {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: KEY, queryFn: loadNotes, retry: false });
-  const notes = query.data ?? (isOfflineError(query.error) ? cacheGet('exercise-notes') : null) ?? [];
+  const notes = query.data ?? cachedFallback(query, 'exercise-notes') ?? [];
   useEffect(() => {
     if (query.data) cacheSet('exercise-notes', query.data);
   }, [query.data]);
