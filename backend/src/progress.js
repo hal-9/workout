@@ -1,4 +1,4 @@
-import { buildExerciseProgressList, groupLogsBySession } from 'shared/exerciseProgress';
+import { allPlanExercises, buildExerciseProgressList, groupLogsBySession, isCooldown } from 'shared/exerciseProgress';
 import { bodyweightAt } from 'shared/bandAssist';
 import { compareExposures, pickImprovementFacts } from 'shared/progressAnswers';
 import { activePlan, NOT_LIGHT } from './sessionExercises.js';
@@ -66,8 +66,8 @@ export function buildProgressSummaryForUser(db, userId) {
 
   const seen = new Set();
   const comparisons = [];
-  for (const exercise of plan.days.flatMap((d) => d.exercises ?? [])) {
-    if (seen.has(exercise.id) || exercise.phase === 'cooldown') continue;
+  for (const exercise of allPlanExercises(plan)) {
+    if (seen.has(exercise.id) || isCooldown(exercise)) continue;
     seen.add(exercise.id);
     const [last, prev] = lastTwo.all(userId, `-${LOOKBACK_DAYS} days`, exercise.id);
     if (!prev) continue;

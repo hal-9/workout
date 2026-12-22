@@ -1,4 +1,4 @@
-import { isCooldown } from 'shared/exerciseProgress';
+import { allPlanExercises, isCooldown } from 'shared/exerciseProgress';
 import { bestsForExercise, mergeBests, pickRecord, sessionMetrics, sessionTonnage } from 'shared/records';
 import { activePlan, exerciseMetaForUser, finishedSessions, utcMondayOf } from './sessionExercises.js';
 
@@ -60,8 +60,8 @@ export function buildStatsForUser(db, userId) {
 
   // Bestwerte über die gesamte Historie, nur Übungen des aktiven Plans.
   const records = [];
-  for (const day of plan.days ?? []) {
-    for (const exercise of day.exercises ?? []) {
+  for (const exercise of allPlanExercises(plan)) {
+    {
       if (isCooldown(exercise)) continue;
       const bests = bestsForExercise(exercise, allSessions);
       const sessionsCount = allSessions.filter(

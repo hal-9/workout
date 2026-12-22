@@ -25,6 +25,7 @@ describe('auth', () => {
         onboarded: true,
         theme: { mode: null, palette: null },
         progress_layout: null,
+        companion_goals: null,
       });
       expect(res.headers['set-cookie'][0]).toMatch(/^session=/);
     });
@@ -60,6 +61,7 @@ describe('auth', () => {
         onboarded: true,
         theme: { mode: null, palette: null },
         progress_layout: null,
+        companion_goals: null,
       });
     });
 

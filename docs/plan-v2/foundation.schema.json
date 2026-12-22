@@ -1,0 +1,657 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "name": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "music_url": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "start_date": {
+      "type": "string",
+      "format": "date"
+    },
+    "timezone": {
+      "const": "Europe/Berlin"
+    },
+    "weeks": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 52
+    },
+    "days": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/day"
+      },
+      "minItems": 1,
+      "maxItems": 7
+    },
+    "short_day": {
+      "$ref": "#/$defs/day"
+    },
+    "alternatives": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/exercise"
+      },
+      "minItems": 0
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "last": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "rir": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "set_cap": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "first",
+          "last",
+          "rir",
+          "set_cap",
+          "review"
+        ]
+      },
+      "minItems": 1
+    },
+    "intervals": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z]+(-[a-z]+)*$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "through_week": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            "rounds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            "work_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            "recovery_seconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400
+            },
+            "max_work_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            "goal_meters": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 86400
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "through_week",
+            "rounds",
+            "work_seconds",
+            "recovery_seconds",
+            "max_work_seconds",
+            "goal_meters"
+          ]
+        },
+        "minItems": 1
+      }
+    },
+    "timed_targets": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z]+(-[a-z]+)*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "max_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400
+          },
+          "weight_kg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "max_seconds",
+          "weight_kg"
+        ]
+      }
+    },
+    "checkpoints": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 86400
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "dumbbells_kg": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "name",
+    "music_url",
+    "start_date",
+    "timezone",
+    "weeks",
+    "days",
+    "short_day",
+    "alternatives",
+    "blocks",
+    "intervals",
+    "timed_targets",
+    "checkpoints",
+    "dumbbells_kg"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "exercise": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z]+(-[a-z]+)*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "muscle": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "type": {
+          "enum": [
+            "wt",
+            "bw",
+            "time",
+            "cardio"
+          ]
+        },
+        "sets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "target_reps": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*(-[1-9][0-9]*)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_seconds": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "default_weight_kg": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cue": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "video_query": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "phase": {
+          "enum": [
+            "warmup",
+            "main",
+            "conditioning",
+            "mobility",
+            "cooldown"
+          ]
+        },
+        "zones": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "brust",
+                  "brust_oben",
+                  "brust_mitte",
+                  "brust_unten",
+                  "schultern",
+                  "schultern_vorn",
+                  "schultern_seite",
+                  "schultern_hinten",
+                  "bizeps",
+                  "trizeps",
+                  "unterarme",
+                  "core",
+                  "core_gerade",
+                  "core_seitlich",
+                  "ruecken",
+                  "ruecken_lat",
+                  "ruecken_oben",
+                  "unterer_ruecken",
+                  "gesaess",
+                  "gesaess_gross",
+                  "gesaess_seite",
+                  "adduktoren",
+                  "quads",
+                  "hamstrings",
+                  "waden",
+                  "waden_gastro",
+                  "waden_soleus"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "secondary": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "brust",
+                  "brust_oben",
+                  "brust_mitte",
+                  "brust_unten",
+                  "schultern",
+                  "schultern_vorn",
+                  "schultern_seite",
+                  "schultern_hinten",
+                  "bizeps",
+                  "trizeps",
+                  "unterarme",
+                  "core",
+                  "core_gerade",
+                  "core_seitlich",
+                  "ruecken",
+                  "ruecken_lat",
+                  "ruecken_oben",
+                  "unterer_ruecken",
+                  "gesaess",
+                  "gesaess_gross",
+                  "gesaess_seite",
+                  "adduktoren",
+                  "quads",
+                  "hamstrings",
+                  "waden",
+                  "waden_gastro",
+                  "waden_soleus"
+                ]
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "primary",
+            "secondary"
+          ]
+        },
+        "equipment": {
+          "enum": [
+            "koerpergewicht",
+            "kurzhantel",
+            "langhantel",
+            "kettlebell",
+            "maschine",
+            "kabelzug",
+            "band",
+            "klimmzugstange",
+            "cardio"
+          ]
+        },
+        "unilateral": {
+          "type": "boolean"
+        },
+        "band_assisted": {
+          "type": "boolean"
+        },
+        "rest_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "load_unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "per_hand",
+                "single"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "enum": [
+            "fixed",
+            "double",
+            "reps",
+            "assistance",
+            "power",
+            "hold",
+            "carry",
+            "interval"
+          ]
+        },
+        "alternative": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z]+(-[a-z]+)*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z]+(-[a-z]+)*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "muscle",
+        "type",
+        "sets",
+        "target_reps",
+        "target_seconds",
+        "default_weight_kg",
+        "cue",
+        "video_query",
+        "phase",
+        "zones",
+        "equipment",
+        "unilateral",
+        "band_assisted",
+        "rest_seconds",
+        "load_unit",
+        "rule",
+        "alternative",
+        "interval"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "wt"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target_reps": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "target_seconds": {
+                "type": "null"
+              },
+              "default_weight_kg": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "bw"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target_reps": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "target_seconds": {
+                "type": "null"
+              },
+              "default_weight_kg": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "time"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target_reps": {
+                "type": "null"
+              },
+              "target_seconds": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "default_weight_kg": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "cardio"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target_reps": {
+                "type": "null"
+              },
+              "target_seconds": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "default_weight_kg": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "day": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z]+(-[a-z]+)*$"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "focus": {
+          "type": "string"
+        },
+        "weekday": {
+          "anyOf": [
+            {
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "minutes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 360
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "exercises": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/exercise"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "focus",
+        "weekday",
+        "minutes",
+        "exercises"
+      ]
+    }
+  }
+}

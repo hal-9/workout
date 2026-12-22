@@ -54,6 +54,8 @@ export function buildRows(exercise, prefillSets, resumedSets, light = false) {
       // Bänder: letzter Stand aus der Historie, sonst 0 — das Ziel ist ohne.
       band_count: fromSource?.band_count ?? '',
       band_kg: fromSource?.band_kg ?? '',
+      // v2 Tragen: Last je Hand aus der Historie (nur wenn vorhanden).
+      ...(fromSource?.load_kg != null && { load_kg: fromSource.load_kg }),
       logged: Boolean(isResumed),
     });
   }

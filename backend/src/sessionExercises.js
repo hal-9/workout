@@ -1,13 +1,16 @@
-import { isCooldown } from 'shared/exerciseProgress';
+import { allPlanExercises, isCooldown } from 'shared/exerciseProgress';
+import { scheduleForPlan, syncSchedules } from './planSchedule.js';
 
 // Inhalt einer Session = Übungen des Plan-Tags + Übungen, die im Workout
 // getauscht wurden (`sessions.adaptations_json.replaced`). Getauschte Übungen
 // loggen unter ihrer eigenen Id, deshalb kennt der Plan sie nicht — Name,
 // Typ und Zonen müssen aus der Session selbst kommen.
 
-// Leichte Versionen zählen nicht für Vorgaben und Vergleiche. Spalte ohne
-// Tabellen-Alias: nur `sessions` hat adaptations_json.
-export const NOT_LIGHT = "COALESCE(json_extract(adaptations_json, '$.light'), 0) = 0";
+// Leichte Versionen (v1: adaptations.light, v2: mode light/short) zählen nicht
+// für Vorgaben und Vergleiche. Spalten ohne Tabellen-Alias: nur `sessions` hat
+// adaptations_json und mode.
+export const NOT_LIGHT =
+  "COALESCE(json_extract(adaptations_json, '$.light'), 0) = 0 AND COALESCE(mode, 'normal') = 'normal'";
 
 export function parseAdaptations(json) {
   if (!json) return null;
@@ -36,21 +39,41 @@ export function sessionExerciseMeta(day, adaptations) {
  * wurde) und ihre Übungen inkl. getauschter.
  */
 export function sessionContents(db, session) {
+  // v2: eingefrorener Snapshot vom Start — nie den (inzwischen geänderten) Plan.
+  const snapshot = parseSnapshot(session.resolved_json);
+  if (snapshot) {
+    const day = { key: session.day_key, name: snapshot.day.name, focus: snapshot.day.focus, exercises: snapshot.exercises };
+    return { day, snapshot, exercises: sessionExerciseMeta(day, parseAdaptations(session.adaptations_json)) };
+  }
   const planRow = db.prepare('SELECT json_payload FROM plans WHERE id = ?').get(session.plan_id);
   const days = planRow ? JSON.parse(planRow.json_payload).days : [];
   const day = days.find((d) => d.key === session.day_key);
   return { day, exercises: sessionExerciseMeta(day, parseAdaptations(session.adaptations_json)) };
 }
 
-/** Aktive Plan-Version: Zeilen-Felder + geparster Plan (`plan`), oder null. */
+export function parseSnapshot(json) {
+  if (!json) return null;
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Heute gültige Plan-Version: Zeilen-Felder + geparster Plan (`plan`) und bei
+ * v2 der Zeitplan (`schedule`), oder null. Schaltet fällige Vormerkungen vorher
+ * zentral um — auch bei direktem Sessionstart.
+ */
 export function activePlan(db, userId) {
+  syncSchedules(db, userId);
   const row = db
     .prepare('SELECT id, name, schema_version, created_at, json_payload FROM plans WHERE user_id = ? AND active = 1')
     .get(userId);
   if (!row) return null;
   const { json_payload, ...fields } = row;
   try {
-    return { ...fields, plan: JSON.parse(json_payload) };
+    return { ...fields, plan: JSON.parse(json_payload), schedule: scheduleForPlan(db, row.id) };
   } catch {
     return null;
   }
@@ -92,11 +115,9 @@ export function exerciseMetaForUser(db, userId) {
     } catch {
       continue;
     }
-    for (const day of plan.days ?? []) {
-      for (const ex of day.exercises ?? []) {
-        if (isCooldown(ex)) continue;
-        meta.set(ex.id, ex);
-      }
+    for (const ex of allPlanExercises(plan)) {
+      if (isCooldown(ex)) continue;
+      meta.set(ex.id, ex);
     }
   }
   return meta;
@@ -114,7 +135,7 @@ export function finishedSessions(db, userId) {
               sl.exercise_id, sl.set_number, sl.reps, sl.weight_kg, sl.duration_s
        FROM sessions s
        JOIN set_logs sl ON sl.session_id = s.id
-       WHERE s.user_id = ? AND s.status = 'finished'
+       WHERE s.user_id = ? AND s.status = 'finished' AND COALESCE(s.mode, 'normal') != 'short'
        ORDER BY s.finished_at ASC, s.id ASC, sl.set_number ASC`
     )
     .all(userId);

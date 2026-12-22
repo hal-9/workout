@@ -75,7 +75,7 @@ describe('plan', () => {
       expect(getRes.body.plan_id).not.toBe(first.body.plan_id);
     });
 
-    it('schema_version 2 -> 422 unsupported schema_version', async () => {
+    it('v1-Plan mit schema_version 2 läuft nicht über v1 -> 422 mit Feldpfad', async () => {
       const cookie = await login(app);
       const res = await request(app)
         .post('/api/plan')
@@ -83,7 +83,15 @@ describe('plan', () => {
         .send(validPlan({ schema_version: 2 }));
 
       expect(res.status).toBe(422);
-      expect(res.body).toEqual({ error: 'unsupported schema_version' });
+      expect(res.body.error).toBe('validation failed');
+      expect(res.body.details.some((d) => Array.isArray(d.path) && d.message)).toBe(true);
+    });
+
+    it('unbekannte schema_version -> 422', async () => {
+      const cookie = await login(app);
+      const res = await request(app).post('/api/plan').set('Cookie', cookie).send(validPlan({ schema_version: 3 }));
+      expect(res.status).toBe(422);
+      expect(res.body.details[0].path).toEqual(['schema_version']);
     });
 
     it('duplicate exercise id -> 422', async () => {

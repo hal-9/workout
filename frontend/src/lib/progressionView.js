@@ -5,7 +5,7 @@ export function formatProposalValue(proposal, key) {
   const value = proposal?.[key];
   if (value == null) return '—';
   if (proposal.field === 'target_seconds') return formatDuration(value);
-  if (proposal.field === 'default_weight_kg') return `${Math.round(value * 10) / 10} kg`;
+  if (proposal.field === 'default_weight_kg' || proposal.unit === 'kg') return `${Math.round(value * 10) / 10} kg`;
   return String(value);
 }
 
@@ -33,10 +33,22 @@ const HEADLINES = {
   default_weight_kg: 'Gewicht erhöhen',
   target_reps: 'Wiederholungen erhöhen',
   target_seconds: 'Haltezeit erhöhen',
+  'timed_targets.weight_kg': 'Last erhöhen',
 };
+
+// v2-Hinweise (apply: false) — nichts zum Übernehmen, nur eine Empfehlung.
+const HINT_HEADLINES = {
+  manual: 'Kein schwereres Gewicht vorhanden',
+  harder: 'Schwierigere Variante möglich',
+  less_assistance: 'Weniger Unterstützung möglich',
+};
+
+/** Nur Hinweis: v2-Vorschlag, den der Server nicht übernehmen kann (sonst 409). */
+export const isHintProposal = (proposal) => proposal?.apply === false;
 
 /** Handlungsaussage statt Feldname — steht als Titel über dem Vorschlag. */
 export function proposalHeadline(proposal) {
+  if (isHintProposal(proposal)) return HINT_HEADLINES[proposal.kind] ?? 'Hinweis';
   if (proposal?.unavailable_kg != null) return 'Eine Wiederholung mehr';
   return HEADLINES[proposal?.field] ?? 'Anpassung empfohlen';
 }
@@ -65,6 +77,8 @@ function repsLabel(proposal) {
 
 /** Warum es diesen Vorschlag gibt — in ganzen Sätzen, aus den echten Sessions abgeleitet. */
 export function proposalWhy(proposal) {
+  // v2: der Server begründet selbst (Regel je Übung).
+  if (proposal?.kind && proposal.rationale) return proposal.rationale;
   const sessions = proposal?.sessions_in_streak ?? proposal?.evidence?.length ?? 0;
   const sessionsLabel = sessions === 1 ? 'in der letzten Session' : `in den letzten ${sessions} Sessions`;
   const sets = setCount(proposal);
@@ -98,7 +112,11 @@ export function proposalWhy(proposal) {
 
 /** Was die Übernahme konkret ändert. */
 export function proposalEffect(proposal) {
+  if (isHintProposal(proposal)) return 'Nur ein Hinweis — der Plan ändert sich dadurch nicht. Du entscheidest selbst.';
   const to = formatProposalValue(proposal, 'to');
+  if (proposal?.field === 'timed_targets.weight_kg') {
+    return `Übernehmen setzt die Last auf ${to} je Hand.`;
+  }
   if (proposal?.field === 'default_weight_kg') {
     return `Beim nächsten Mal mit ${to} — die Wiederholungen starten am unteren Ende des Zielbereichs.`;
   }

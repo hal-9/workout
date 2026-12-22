@@ -105,7 +105,42 @@ function normalizeMusicUrl(value) {
   return trimmed === '' ? null : trimmed;
 }
 
+const toNumber = (value) => (typeof value === 'string' && value.trim() !== '' ? Number(value) : value);
+const toNullableNumber = (value) => (value === '' || value == null ? null : toNumber(value));
+
+function prepareExerciseV2(ex) {
+  return {
+    ...ex,
+    sets: toNumber(ex.sets),
+    target_reps: ex.target_reps === '' ? null : ex.target_reps,
+    target_seconds: toNullableNumber(ex.target_seconds),
+    default_weight_kg: toNullableNumber(ex.default_weight_kg),
+    rest_seconds: toNumber(ex.rest_seconds),
+  };
+}
+
+function prepareDayV2(day) {
+  return { ...day, minutes: day.minutes.map(toNumber), exercises: day.exercises.map(prepareExerciseV2) };
+}
+
+/**
+ * v2: alle Felder bleiben erhalten (Regeln, Referenzen, null-Werte, Unterobjekte).
+ * Nur Laufzeitfelder (plan_id, schedule) fallen weg, und Eingabefelder aus dem
+ * Editor (Strings aus <input>) werden zu Zahlen. Spread hält die Feldreihenfolge.
+ */
+export function preparePlanV2ForSave(plan) {
+  const { plan_id: _id, schedule: _schedule, ...rest } = plan;
+  return {
+    ...rest,
+    weeks: toNumber(rest.weeks),
+    days: rest.days.map(prepareDayV2),
+    short_day: prepareDayV2(rest.short_day),
+    alternatives: rest.alternatives.map(prepareExerciseV2),
+  };
+}
+
 export function preparePlanForSave(plan) {
+  if (plan.schema_version === 2) return preparePlanV2ForSave(plan);
   return {
     schema_version: 1,
     name: plan.name.trim(),

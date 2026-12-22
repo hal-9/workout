@@ -65,6 +65,10 @@ export default function DayEditor({
   onRemove,
   onMoveUp,
   onMoveDown,
+  v2 = false,
+  dumbbells = null,
+  pebble = String.fromCharCode(65 + index),
+  subtitle = `Tag ${index + 1}`,
 }) {
   const [open, setOpen] = useState(index === 0);
   const firstCooldownIndex = day.exercises.findIndex((ex) => ex.phase === 'cooldown');
@@ -140,11 +144,11 @@ export default function DayEditor({
           gap: 12,
         }}
       >
-        <DayPebble active={open}>{String.fromCharCode(65 + index)}</DayPebble>
+        <DayPebble active={open}>{pebble}</DayPebble>
         <span style={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: 600, lineHeight: 1.35 }}>
           {day.name || 'Unbenannter Tag'}
           <span style={{ display: 'block', fontSize: 13, fontWeight: 400, color: 'var(--muted)', marginTop: 2 }}>
-            Tag {index + 1} · {day.exercises.length} Übungen
+            {subtitle} · {day.exercises.length} Übungen
           </span>
         </span>
         <span className="pl-chevron" style={{ display: 'flex', color: 'var(--muted)' }}>
@@ -153,7 +157,8 @@ export default function DayEditor({
       </summary>
 
       <div style={{ paddingBottom: 16 }}>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+        {/* v2: Tage, Wochentage und Übungsliste sind über Referenzen und Termine verknüpft — nur Werte editieren. */}
+        {!v2 && <div style={{ display: 'flex', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={onMoveUp}
@@ -189,7 +194,7 @@ export default function DayEditor({
           >
             Tag entfernen
           </button>
-        </div>
+        </div>}
 
         <label style={labelStyle}>Name</label>
         <input
@@ -209,19 +214,43 @@ export default function DayEditor({
           placeholder="z. B. Brust, Schultern, Trizeps"
         />
 
-        <label style={labelStyle}>Ziel-Wochentag (optional)</label>
-        <select
-          value={day.weekday ?? ''}
-          onChange={(e) => onChange({ ...day, weekday: e.target.value || null })}
-          style={inputStyle}
-        >
-          <option value="">Automatisch</option>
-          {WEEKDAYS.map((wd) => (
-            <option key={wd} value={wd}>
-              {WEEKDAY_LABELS[wd]}
-            </option>
-          ))}
-        </select>
+        {v2 ? (
+          <>
+            <label style={labelStyle}>Dauer (Minuten, von – bis)</label>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {[0, 1].map((i) => (
+                <input
+                  key={i}
+                  type="number"
+                  min={1}
+                  max={360}
+                  aria-label={i === 0 ? 'Minuten von' : 'Minuten bis'}
+                  value={day.minutes[i]}
+                  onChange={(e) =>
+                    onChange({ ...day, minutes: day.minutes.map((m, j) => (j === i ? e.target.value : m)) })
+                  }
+                  style={inputStyle}
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            <label style={labelStyle}>Ziel-Wochentag (optional)</label>
+            <select
+              value={day.weekday ?? ''}
+              onChange={(e) => onChange({ ...day, weekday: e.target.value || null })}
+              style={inputStyle}
+            >
+              <option value="">Automatisch</option>
+              {WEEKDAYS.map((wd) => (
+                <option key={wd} value={wd}>
+                  {WEEKDAY_LABELS[wd]}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
 
         <div style={{ fontSize: 16, fontWeight: 600, margin: '20px 0 10px' }}>Übungen</div>
         <ul className="pl-tray">
@@ -243,7 +272,7 @@ export default function DayEditor({
             </Fragment>
           ))}
         </ul>
-        <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+        {!v2 && <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => setLibraryOpen((open) => !open)}
@@ -278,7 +307,7 @@ export default function DayEditor({
               Cooldown vorschlagen
             </button>
           )}
-        </div>
+        </div>}
 
         {libraryOpen && (
           <ExerciseLibraryPicker
@@ -298,9 +327,11 @@ export default function DayEditor({
               <ExerciseEditor
                 exercise={day.exercises[editIndex]}
                 onChange={(next) => handleExerciseChange(editIndex, next)}
+                v2={v2}
+                dumbbells={dumbbells}
               />
               <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
-                <Button
+                {!v2 && <Button
                   variant="secondary"
                   onClick={() => {
                     handleRemoveExercise(editIndex);
@@ -310,7 +341,7 @@ export default function DayEditor({
                   style={{ flex: 1, color: 'var(--danger)' }}
                 >
                   Entfernen
-                </Button>
+                </Button>}
                 <Button onClick={() => setEditIndex(null)} style={{ flex: 1 }}>
                   Fertig
                 </Button>

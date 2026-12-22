@@ -2,7 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { formatDuration } from 'shared/duration';
 import { bestsForExercise, detectNewRecords, sessionMetrics } from 'shared/records';
-import { finishedSessions, parseAdaptations, sessionExerciseMeta } from './sessionExercises.js';
+import { finishedSessions, parseAdaptations, sessionContents, sessionExerciseMeta } from './sessionExercises.js';
 
 export const MODEL = 'gemini-3.5-flash-lite';
 // Denk-Tokens zählen gegen maxOutputTokens. 3.5 Flash-Lite denkt standardmäßig nur minimal —
@@ -240,7 +240,8 @@ function sessionDurationMin(db, session) {
 }
 
 export function buildAggregate(db, session, plan) {
-  const day = plan.days.find((d) => d.key === session.day_key);
+  // v2: Snapshot der Session (auch short/light), sonst der Plantag.
+  const day = sessionContents(db, session).day ?? plan.days.find((d) => d.key === session.day_key);
   const adaptations = parseAdaptations(session.adaptations_json);
 
   const allPrevious = finishedSessions(db, session.user_id).filter((s) => s.session_id !== session.id);

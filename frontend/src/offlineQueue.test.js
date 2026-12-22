@@ -225,3 +225,43 @@ describe('createSetSync', () => {
     expect(store.map.size).toBe(0);
   });
 });
+
+describe('v2-Ereignisse', () => {
+  it('Intervall und RIR offline einreihen, zweimal zustellen ohne Doppelbuchung, vor dem Abschluss', async () => {
+    const store = memoryStore([]);
+    const offline = Object.assign(new Error('offline'), {});
+    const calls = [];
+    const sync = createSetSync({
+      store,
+      handlers: {
+        postInterval: async () => {
+          throw offline;
+        },
+        postRpe: async () => {
+          throw offline;
+        },
+      },
+    });
+    await sync.event(7, 'interval', { exercise_id: 'laufen', event_id: 'e-1-xxxxx', seq: 1 });
+    await sync.event(7, 'interval', { exercise_id: 'laufen', event_id: 'e-2-xxxxx', seq: 2 });
+    await sync.event(7, 'rpe', { exercise_id: 'bank', rpe: null, rir: 0, event_id: 'r-1-xxxxx' });
+    expect(store.map.size).toBe(2); // letzter Stand je Übung
+    await store.put({ key: 'finish:7', rev: 'f', userId: null, sessionId: 7, operation: 'finish', payload: {} });
+
+    const handlers = {
+      postInterval: async (_s, p) => calls.push(`interval:${p.seq}`),
+      postRpe: async (_s, p) => calls.push(`rpe:${p.rir}`),
+      postFinish: async () => calls.push('finish'),
+    };
+    await replayWith(store, handlers, null);
+    await replayWith(store, handlers, null);
+    expect([...calls].sort()).toEqual(['finish', 'interval:2', 'rpe:0']);
+    expect(calls[calls.length - 1]).toBe('finish');
+    expect(store.map.size).toBe(0);
+  });
+
+  it('Ereignisse zählen nicht als Sätze', () => {
+    const merged = mergeQueuedSets([], [{ sessionId: 7, operation: 'interval', payload: { exercise_id: 'laufen' } }], 7);
+    expect(merged).toEqual([]);
+  });
+});

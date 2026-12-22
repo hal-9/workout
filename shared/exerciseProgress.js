@@ -1,12 +1,26 @@
 import { bodyweightShare, usesBandMetric } from './bandAssist.js';
 
-// Pläne aus der Zeit vor der Cooldown-Phase haben kein phase-Feld.
+// Pläne aus der Zeit vor der Cooldown-Phase haben kein phase-Feld. v2 kennt
+// zusätzlich warmup, conditioning und mobility.
+const PHASES = new Set(['warmup', 'main', 'conditioning', 'mobility', 'cooldown']);
 export function exercisePhase(exercise) {
-  return exercise?.phase === 'cooldown' ? 'cooldown' : 'main';
+  return PHASES.has(exercise?.phase) ? exercise.phase : 'main';
 }
 
+// Aufwärmen, Mobilität und Cooldown zählen nie für Rekorde, Steigerungen und
+// Kraftvolumen. conditioning zählt wie bisher Cardio (Ausdauerzeit, Distanz).
+const NON_TRAINING_PHASES = new Set(['warmup', 'mobility', 'cooldown']);
 export function isCooldown(exercise) {
-  return exercisePhase(exercise) === 'cooldown';
+  return NON_TRAINING_PHASES.has(exercisePhase(exercise));
+}
+
+/** Alle Übungen eines Plans: Tage, bei v2 auch Kurzprogramm und Alternativen. */
+export function allPlanExercises(plan) {
+  return [
+    ...(plan?.days ?? []).flatMap((d) => d.exercises ?? []),
+    ...(plan?.short_day?.exercises ?? []),
+    ...(plan?.alternatives ?? []),
+  ];
 }
 
 export function parseTargetReps(targetReps) {
@@ -135,12 +149,10 @@ export function groupLogsBySession(rows) {
 
 export function buildExerciseProgressList(plan, sessionLogs, { bodyweightFor = () => null } = {}) {
   const exerciseById = new Map();
-  for (const day of plan.days ?? []) {
-    for (const ex of day.exercises ?? []) {
-      // Cooldown-Stretches sind keine Fortschritts-Metrik.
-      if (isCooldown(ex)) continue;
-      exerciseById.set(ex.id, ex);
-    }
+  for (const ex of allPlanExercises(plan)) {
+    // Cooldown-Stretches sind keine Fortschritts-Metrik.
+    if (isCooldown(ex)) continue;
+    exerciseById.set(ex.id, ex);
   }
 
   const pointsByExercise = new Map();

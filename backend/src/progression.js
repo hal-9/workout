@@ -1,6 +1,10 @@
 import { applyProposals, deloadWeek, evaluatePlan, unavailableKey } from 'shared/progression';
 import { equipmentKey } from 'shared/equipment';
-import { activePlan, NOT_LIGHT } from './sessionExercises.js';
+import { allPlanExercises } from 'shared/exerciseProgress';
+import { activePlan, NOT_LIGHT, parseSnapshot } from './sessionExercises.js';
+import { applyV2Proposals, evaluateV2Exercise } from 'shared/progressionV2';
+import { blockForWeek, parsePlan, planPhaseAt } from 'shared';
+import { createRevision, currentRevision, todayLocal } from './planSchedule.js';
 
 const HISTORY_LIMIT = 8; // reicht für after_success bis 8
 const TZ = 'Europe/Berlin'; // Wochengrenze wie im Scheduler
@@ -76,10 +80,118 @@ function unavailableSet(db, userId) {
   );
 }
 
+// --- v2: eigene Regeln je Übung, Grundlage ist die letzte normale Einheit ---
+
+function lastNormalByExercise(db, userId, revisionGroup) {
+  const rows = db
+    .prepare(
+      `SELECT s.id AS session_id, s.finished_at, s.resolved_json,
+              sl.exercise_id, sl.set_number, sl.reps, sl.weight_kg, sl.duration_s, sl.load_kg, sl.set_type,
+              er.rir
+       FROM sessions s
+       JOIN set_logs sl ON sl.session_id = s.id
+       LEFT JOIN exercise_rpe er ON er.session_id = s.id AND er.exercise_id = sl.exercise_id
+       WHERE s.user_id = ? AND s.status = 'finished' AND s.revision_group = ? AND ${NOT_LIGHT}
+       ORDER BY s.finished_at ASC, s.id ASC, sl.set_number ASC`
+    )
+    .all(userId, revisionGroup);
+  const byExercise = new Map();
+  const slotVariant = new Map(); // slot_id → zuletzt ausgeführte Variante
+  const snapshots = new Map();
+  for (const row of rows) {
+    if (!snapshots.has(row.session_id)) {
+      const snap = parseSnapshot(row.resolved_json);
+      snapshots.set(row.session_id, new Map((snap?.exercises ?? []).map((e) => [e.id, e])));
+      for (const e of snap?.exercises ?? []) slotVariant.set(e.slot_id, e.id);
+    }
+    const snapExercise = snapshots.get(row.session_id).get(row.exercise_id);
+    if (!snapExercise) continue;
+    let entry = byExercise.get(row.exercise_id);
+    if (!entry || entry.session_id !== row.session_id) {
+      entry = { session_id: row.session_id, finished_at: row.finished_at, snapshot: snapExercise, rir: row.rir, sets: [] };
+      byExercise.set(row.exercise_id, entry);
+    }
+    entry.sets.push({
+      set_number: row.set_number,
+      reps: row.reps,
+      weight_kg: row.weight_kg,
+      duration_s: row.duration_s,
+      load_kg: row.load_kg,
+      set_type: row.set_type ?? 'working',
+    });
+  }
+  return { byExercise, slotVariant };
+}
+
+function v2Proposals(db, userId, row) {
+  const { plan, schedule } = row;
+  const phase = planPhaseAt(plan, todayLocal(schedule.timezone));
+  const week = phase.week ?? 0;
+  const { byExercise, slotVariant } = lastNormalByExercise(db, userId, schedule.revision_group);
+  const unavailable = unavailableSet(db, userId);
+  const current = new Map(allPlanExercises(plan).map((e) => [e.id, e]));
+  const proposals = [];
+  for (const [id, last] of byExercise) {
+    const planExercise = current.get(id);
+    if (!planExercise) continue;
+    // Variantenwechsel: der Slot lief zuletzt mit einer anderen Übung.
+    if (slotVariant.get(last.snapshot.slot_id) !== id) continue;
+    const exercise = {
+      ...planExercise,
+      sets: last.snapshot.sets,
+      rir_target: last.snapshot.rir_target,
+      timed: plan.timed_targets[id] ?? null,
+    };
+    const proposal = evaluateV2Exercise(exercise, last, {
+      dumbbells: plan.dumbbells_kg,
+      unavailable,
+      week,
+      weeks: plan.weeks,
+    });
+    if (!proposal) continue;
+    // Schon übernommen (Plan steht bereits höher): nicht noch einmal anbieten.
+    if (proposal.field === 'default_weight_kg' && Number(planExercise.default_weight_kg) >= proposal.to) continue;
+    if (proposal.field === 'timed_targets.weight_kg' && Number(exercise.timed?.weight_kg) >= proposal.to) continue;
+    proposals.push({
+      ...proposal,
+      type: proposal.kind,
+      sessions_in_streak: 1,
+      evidence: [{ session_id: last.session_id, finished_at: last.finished_at, sets: last.sets }],
+      rir: last.rir,
+    });
+  }
+  return proposals;
+}
+
+/** Vorschläge der heute gültigen Plan-Version (v1 oder v2), ohne Snooze-Filter. */
+function proposalsFor(db, userId, row) {
+  if (row.schema_version === 2 && row.schedule) return v2Proposals(db, userId, row);
+  return evaluatePlan(row.plan, recentSessions(db, userId), unavailableSet(db, userId));
+}
+
 export function buildProposalsForUser(db, userId) {
   const row = activePlan(db, userId);
   if (!row) return null;
   const { plan } = row;
+
+  if (row.schema_version === 2 && row.schedule) {
+    const today = localDay();
+    db.prepare('DELETE FROM progression_snoozes WHERE user_id = ? AND until_date <= ?').run(userId, today);
+    const snoozed = new Set(
+      db.prepare('SELECT exercise_id FROM progression_snoozes WHERE user_id = ?').all(userId).map((r) => r.exercise_id)
+    );
+    const week = planPhaseAt(plan, todayLocal(row.schedule.timezone)).week;
+    const block = week ? blockForWeek(plan, week) : null;
+    return {
+      plan_id: row.id,
+      plan_name: plan.name,
+      schema_version: 2,
+      proposals: proposalsFor(db, userId, row).filter((p) => !snoozed.has(p.exercise_id)),
+      deload: null,
+      // Woche mit review: Erholung prüfen und Entlastung (leicht) anbieten.
+      review: block?.review ? { week, final: week === plan.weeks } : null,
+    };
+  }
 
   const sessions = recentSessions(db, userId);
   const planStartMs = Date.parse(`${row.created_at.replace(' ', 'T')}Z`);
@@ -109,10 +221,7 @@ export function snoozeProposalsForUser(db, userId, exerciseIds) {
   const row = activePlan(db, userId);
   if (!row) return { error: 'no active plan' };
 
-  const { plan } = row;
-  const open = new Set(
-    evaluatePlan(plan, recentSessions(db, userId), unavailableSet(db, userId)).map((p) => p.exercise_id)
-  );
+  const open = new Set(proposalsFor(db, userId, row).map((p) => p.exercise_id));
   const matching = exerciseIds.filter((id) => open.has(id));
   if (!matching.length) return { error: 'no matching proposals' };
 
@@ -138,12 +247,21 @@ export function applyProposalsForUser(db, userId, exerciseIds) {
   if (!row) return { error: 'no active plan' };
 
   const { plan } = row;
-  const sessions = recentSessions(db, userId);
-  const all = evaluatePlan(plan, sessions, unavailableSet(db, userId));
+  const all = proposalsFor(db, userId, row);
 
   const wanted = new Set(exerciseIds);
-  const applied = all.filter((proposal) => wanted.has(proposal.exercise_id));
+  const applied = all.filter((proposal) => wanted.has(proposal.exercise_id) && proposal.apply !== false);
   if (!applied.length) return { error: 'no matching proposals' };
+
+  if (row.schema_version === 2 && row.schedule) {
+    const nextPlan = applyV2Proposals(plan, applied);
+    const parsed = parsePlan(nextPlan);
+    if (!parsed.success) return { error: 'invalid result' };
+    const current = currentRevision(db, userId, row.schedule.revision_group);
+    const clearSnooze = db.prepare('DELETE FROM progression_snoozes WHERE user_id = ? AND exercise_id = ?');
+    for (const proposal of applied) clearSnooze.run(userId, proposal.exercise_id);
+    return { plan_id: createRevision(db, userId, current, parsed.data), applied };
+  }
 
   const nextPlan = applyProposals(plan, applied);
 
@@ -172,13 +290,12 @@ export function markUnavailableForUser(db, userId, exerciseId) {
   if (!row) return { error: 'no active plan' };
 
   const { plan } = row;
-  const unavailable = unavailableSet(db, userId);
-  const proposal = evaluatePlan(plan, recentSessions(db, userId), unavailable).find(
-    (p) => p.exercise_id === exerciseId && p.field === 'default_weight_kg'
+  const proposal = proposalsFor(db, userId, row).find(
+    (p) => p.exercise_id === exerciseId && (p.field === 'default_weight_kg' || p.field === 'timed_targets.weight_kg')
   );
   if (!proposal) return { error: 'no matching proposals' };
 
-  const exercise = plan.days.flatMap((d) => d.exercises).find((e) => e.id === exerciseId);
+  const exercise = allPlanExercises(plan).find((e) => e.id === exerciseId);
   const equipment = equipmentKey(exercise);
   db.prepare('INSERT OR IGNORE INTO unavailable_weights (user_id, equipment, weight_kg) VALUES (?, ?, ?)').run(
     userId,

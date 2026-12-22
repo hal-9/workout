@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EQUIPMENT_KEYS, MUSCLE_ZONES, PATTERN_KEYS } from './muscles.js';
+import { parseVersionedPlan } from './planV2.js';
 
 // Muskelzonen für das 3D-Highlight. Fehlt das Feld, wird aus `muscle` geraten.
 const zonesSchema = z.object({
@@ -71,3 +72,12 @@ export const planSchema = z.object({
     (plan) => new Set(plan.days.map((d) => d.key)).size === plan.days.length,
     { message: 'day keys must be unique within the plan' }
   );
+
+// Versionierter Einstieg für Import, Editor und API: v1 bleibt beim alten
+// Schema, v2 läuft strikt (shared/planV2.js).
+export function parsePlan(input) {
+  return parseVersionedPlan(input, planSchema);
+}
+
+export * from './planV2.js';
+export * from './planCalendar.js';
