@@ -101,12 +101,13 @@ export default function OfflineIndicator() {
 
   if (isOnline && pending === 0 && !justSynced) return null;
 
+  const changes = pending === 1 ? '1 Änderung' : `${pending} Änderungen`;
   const label = !isOnline
     ? pending > 0
-      ? `Offline · ${pending} Änderungen auf diesem Gerät gespeichert`
+      ? `Offline · ${changes} auf diesem Gerät gespeichert`
       : 'Offline · Sätze werden auf diesem Gerät gespeichert'
     : pending > 0
-      ? `Sync läuft… · ${pending} Änderungen`
+      ? `Sync läuft… · ${changes}`
       : 'Synchronisiert';
 
   // Offline: Wolke durchgestrichen · Sync: Pfeile im Kreis · fertig: Haken

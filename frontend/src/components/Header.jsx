@@ -402,7 +402,7 @@ export default function Header() {
                           alignItems: 'center',
                           justifyContent: 'center',
                           gap: 6,
-                          minHeight: 36,
+                          minHeight: 44,
                           padding: '6px 8px',
                           borderRadius: 10,
                           border: 'none',

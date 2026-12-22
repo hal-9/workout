@@ -81,7 +81,7 @@ export default function CooldownList({ exercises, setsByExercise, doneCount, rea
                   {done && <Icon name="check" size={13} style={{ strokeWidth: 2.6 }} />}
                 </span>
                 <span style={{ minWidth: 0 }}>
-                  <span style={{ display: 'block', fontSize: 15, fontWeight: 500, lineHeight: 1.35 }}>{ex.name}</span>
+                  <span style={{ display: 'block', fontSize: 15, fontWeight: 500, lineHeight: 1.35, hyphens: 'auto', overflowWrap: 'anywhere' }}>{ex.name}</span>
                   {meta && (
                     <span style={{ display: 'block', marginTop: 2, fontSize: 13, lineHeight: 1.4, color: 'var(--muted)' }}>
                       {meta}

@@ -72,7 +72,7 @@ test('P1.1: Satz und letzte Korrektur offline, Reload, genau ein Abschluss nach 
   await context.setOffline(true);
   await row(page, /Erhöhte Liegestütze/).click();
   await page.getByRole('button', { name: /Satz geschafft/ }).click();
-  await expect(page.getByText(/1 Änderungen auf diesem Gerät/)).toBeVisible();
+  await expect(page.getByText(/1 Änderung auf diesem Gerät/)).toBeVisible();
   await page.reload();
   // Kaltstart ohne Netz: der Satz ist da, der Fokus kommt zurück.
   await page.getByRole('button', { name: 'Fokus schließen' }).click();
@@ -110,7 +110,7 @@ test('Zweiter Tab: beide spielen dieselbe Warteschlange ab, der Server sieht jed
   await context.setOffline(true);
   await row(page, /Erhöhte Liegestütze/).click();
   await page.getByRole('button', { name: /Satz geschafft/ }).click();
-  await expect(page.getByText(/1 Änderungen auf diesem Gerät/)).toBeVisible();
+  await expect(page.getByText(/1 Änderung auf diesem Gerät/)).toBeVisible();
   const sent = [];
   context.on('request', (r) => r.url().endsWith('/sets') && sent.push(r.url()));
   await context.setOffline(false);
@@ -126,7 +126,7 @@ test('Accountwechsel: fremde Warteschlange wird weder gezeigt noch gesendet', as
   await context.setOffline(true);
   await row(page, /Erhöhte Liegestütze/).click();
   await page.getByRole('button', { name: /Satz geschafft/ }).click();
-  await expect(page.getByText(/1 Änderungen auf diesem Gerät/)).toBeVisible();
+  await expect(page.getByText(/1 Änderung auf diesem Gerät/)).toBeVisible();
   await page.goto('about:blank');
   await context.setOffline(false);
 
@@ -168,4 +168,66 @@ test('Übungsnotiz bleibt nach Reload', async ({ page }) => {
   await page.reload();
   await page.getByRole('button', { name: /Details zu Brustdehnung/ }).click();
   await expect(page.getByText('Türrahmen links')).toBeVisible();
+});
+
+test('Laufendes Intervall übersteht einen Reload', async ({ page }) => {
+  await withRunningSession(page, 'ausdauer');
+  await page.goto('/heute');
+  await page.getByRole('button', { name: 'Intervalle starten' }).click();
+  await expect(page.getByText(/Runde 1\//)).toBeVisible();
+  await expect.poll(async () => (await api(page).get('/sessions/recent')).active?.interval_progress).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByText(/Runde 1\//)).toBeVisible();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByText(/pausiert/)).toBeVisible();
+  await page.getByRole('button', { name: 'Weiter' }).click();
+  await expect(page.getByText(/pausiert/)).toHaveCount(0);
+});
+
+test('PWA-Update: Warteschlange und Cache der alten Version', async ({ page }) => {
+  const { account, session } = await withRunningSession(page);
+  await page.goto('/icons/icon-192.png');
+  await page.evaluate(
+    async ({ userId, sessionId }) => {
+      await (await caches.open('workbox-precache-v2-alt')).put('/assets/alt.js', new Response('alt'));
+      localStorage.setItem('lilief-cache:plan', '{"kaputt":');
+      const db = await new Promise((ok, bad) => {
+        const req = indexedDB.open('workout-offline-queue', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('set-upserts', { keyPath: 'key' });
+        req.onsuccess = () => ok(req.result);
+        req.onerror = () => bad(req.error);
+      });
+      const entry = (exercise_id, set_number, owner) => ({
+        key: `${sessionId}:${exercise_id}:${set_number}`,
+        rev: `${Date.now()}-alt`,
+        userId: owner,
+        sessionId,
+        operation: 'upsert',
+        payload: { exercise_id, set_number, reps: 8, weight_kg: null, duration_s: null },
+      });
+      const tx = db.transaction('set-upserts', 'readwrite');
+      tx.objectStore('set-upserts').put(entry('liegestuetz-a', 1, userId));
+      tx.objectStore('set-upserts').put(entry('liegestuetz-a', 2, undefined));
+      await new Promise((ok) => (tx.oncomplete = ok));
+      db.close();
+    },
+    { userId: account.id, sessionId: session.session_id }
+  );
+  await page.goto('/heute');
+  // Der eigene alte Satz kommt an; der ohne Konto bleibt liegen und wird gezeigt.
+  await expect.poll(async () => (await api(page).get('/sessions/recent')).active.set_logs.map((s) => s.set_number)).toEqual([1]);
+  await expect(page.getByRole('alert')).toContainText('nicht gespeichert');
+  await expect(page.getByRole('button', { name: 'Session verwerfen' })).toBeVisible();
+});
+
+test('Abmelden räumt private Ansichten weg', async ({ page }) => {
+  await withFoundation(page, '2027-01-05T10:00:00Z');
+  await page.goto('/heute');
+  await expect(page.getByRole('list', { name: 'Übungen' })).toBeVisible();
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lilief-cache:')).length)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Menü' }).click();
+  await page.getByRole('menuitem', { name: 'Abmelden' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Abmelden' }).click();
+  await expect(page).toHaveURL(/login/);
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lilief-cache:')))).toEqual([]);
 });

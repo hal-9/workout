@@ -63,7 +63,7 @@ function Consistency({ weekRecap }) {
       </div>
       {full.length > 0 && (
         <p style={muted}>
-          In {met} der letzten {full.length} Wochen alle Trainingstage geschafft.
+          {full.length === 1 ? `Vorige Woche ${met ? 'alle' : 'nicht alle'} Trainingstage geschafft.` : `In ${met} der letzten ${full.length} Wochen alle Trainingstage geschafft.`}
         </p>
       )}
     </>

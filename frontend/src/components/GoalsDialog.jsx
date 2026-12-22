@@ -8,7 +8,7 @@ import { useToast } from '../context/ToastContext.jsx';
 import Button from './ui/Button.jsx';
 import Chip from './ui/Chip.jsx';
 import Dialog from './ui/Dialog.jsx';
-import { fieldInputStyle } from './ui/Field.jsx';
+import { fieldInputStyle, fieldSelectStyle } from './ui/Field.jsx';
 
 const label = { display: 'block', fontSize: 13, color: 'var(--muted)', marginBottom: 6 };
 const DIRECTIONS = { increase: 'Mindestens', decrease: 'Höchstens', range: 'Zwischen' };
@@ -90,7 +90,7 @@ export default function GoalsDialog({ goals, current, today, onClose }) {
       <form onSubmit={submit} noValidate>
         <label style={{ display: 'block', marginBottom: 14 }}>
           <span style={label}>Messgröße</span>
-          <select value={metric} onChange={(e) => pick(e.target.value)} style={fieldInputStyle}>
+          <select value={metric} onChange={(e) => pick(e.target.value)} style={fieldSelectStyle}>
             {Object.entries(GOAL_METRICS).map(([k, m]) => <option key={k} value={k}>{m.label}</option>)}
           </select>
         </label>
@@ -106,7 +106,7 @@ export default function GoalsDialog({ goals, current, today, onClose }) {
             <label><span style={label}>{direction === 'range' ? 'Bis' : 'Ziel'} ({unit})</span>
               <input type="text" inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} style={fieldInputStyle} /></label>
           )}
-          <label><span style={label}>Bis wann (freiwillig)</span>
+          <label style={{ gridColumn: '1 / -1' }}><span style={label}>Bis wann (freiwillig)</span>
             <input type="date" min={today} value={end} onChange={(e) => setEnd(e.target.value)} style={fieldInputStyle} /></label>
         </div>
         {existing && (

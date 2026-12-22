@@ -1680,7 +1680,7 @@ export default function Heute() {
                             [ex.id]: prev[ex.id].map((r) => (r.logged ? r : { ...r, load_kg: e.target.value })),
                           }))
                         }
-                        style={{ width: 64, minHeight: 36, borderRadius: 10, border: 'none', padding: '0 8px', background: 'var(--bg)', boxShadow: 'var(--shadow-inset, inset 1px 1px 3px var(--neu-lo))', color: 'var(--text)', fontSize: 15 }}
+                        style={{ width: 64, minHeight: 44, borderRadius: 10, border: 'none', padding: '0 8px', background: 'var(--bg)', boxShadow: 'var(--shadow-inset, inset 1px 1px 3px var(--neu-lo))', color: 'var(--text)', fontSize: 15 }}
                       />
                       kg
                     </label>

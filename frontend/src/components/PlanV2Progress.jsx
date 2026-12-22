@@ -117,7 +117,7 @@ export default function PlanV2Progress({ active, today, companionGoals, plan }) 
               active={stepsOn}
               onClick={() => saveGoals.mutate(!stepsOn)}
               ariaLabel={stepsOn ? 'Schrittziele ausschalten' : 'Schrittziele einschalten'}
-              style={{ minHeight: 36, padding: '6px 14px' }}
+              style={{ minHeight: 44, padding: '6px 14px' }}
             >
               {stepsOn ? 'An' : 'Aus'}
             </Chip>

@@ -1,7 +1,7 @@
 import { V2_MODE_LABELS } from '../../lib/planV2Today.js';
 
 const CHIP = (active) => ({
-  minHeight: 40,
+  minHeight: 44,
   padding: '0 14px',
   borderRadius: 999,
   border: 'none',

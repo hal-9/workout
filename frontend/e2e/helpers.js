@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect } from '@playwright/test';
-import { localDateOf, mondayOf } from 'shared';
+import { addDays, localDateOf, mondayOf } from 'shared';
 
 export const foundation = () =>
   JSON.parse(readFileSync(new URL('../../backend/test/fixtures/foundation.v2.json', import.meta.url), 'utf8'));
@@ -60,16 +60,18 @@ export async function withFoundation(page, now) {
 }
 
 /**
- * Plan ab Montag dieser Woche, echte Uhr, Montags-Einheit läuft schon. Für
+ * Plan ab Montag dieser Woche, echte Uhr, eine Einheit läuft schon. Für
  * Abläufe, in denen Zeitstempel aus der Datenbank (immer echte Zeit) zählen.
  */
-export async function withRunningSession(page) {
+export async function withRunningSession(page, day_key = 'kraft') {
   const account = await newUser(page);
   const now = new Date();
   await page.request.post('/__e2e/now', { data: { now: now.toISOString() } });
   await login(page, account);
   const monday = mondayOf(localDateOf(now, 'Europe/Berlin'));
   const { plan_id } = await api(page).post('/plan', { ...foundation(), start_date: monday });
-  const session = await api(page).post('/sessions', { plan_id, scheduled_date: monday, day_key: 'kraft', mode: 'normal' });
+  const { slots } = await api(page).get(`/plan/slots?from=${monday}&to=${addDays(monday, 6)}`);
+  const scheduled_date = slots.find((s) => s.day_key === day_key).date;
+  const session = await api(page).post('/sessions', { plan_id, scheduled_date, day_key, mode: 'normal' });
   return { account, session, plan_id, monday };
 }

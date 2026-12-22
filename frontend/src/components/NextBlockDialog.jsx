@@ -11,7 +11,7 @@ import { useToast } from '../context/ToastContext.jsx';
 import Button from './ui/Button.jsx';
 import Chip from './ui/Chip.jsx';
 import Dialog from './ui/Dialog.jsx';
-import { fieldInputStyle } from './ui/Field.jsx';
+import { fieldSelectStyle } from './ui/Field.jsx';
 
 const heading = { margin: '18px 0 8px', fontSize: 15, fontWeight: 600 };
 const muted = { margin: '0 0 12px', fontSize: 14, lineHeight: 1.45, color: 'var(--muted)' };
@@ -48,7 +48,7 @@ export default function NextBlockDialog({ plan, onClose }) {
       {plan.days.map((d) => (
         <label key={d.key} style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, fontSize: 15 }}>
           <span style={{ flex: 1, minWidth: 0 }}>{d.name}</span>
-          <select value={days[d.key] ?? ''} onChange={(e) => update(setDays)({ ...days, [d.key]: e.target.value || null })} style={{ ...fieldInputStyle, width: 116, flexShrink: 0 }}>
+          <select value={days[d.key] ?? ''} onChange={(e) => update(setDays)({ ...days, [d.key]: e.target.value || null })} style={{ ...fieldSelectStyle, width: 116, flexShrink: 0 }}>
             {WEEKDAYS.map((w) => <option key={w} value={w}>{WEEKDAY_LABELS[w]}</option>)}
             <option value="">entfällt</option>
           </select>
