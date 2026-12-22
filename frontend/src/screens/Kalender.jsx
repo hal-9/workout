@@ -9,6 +9,7 @@ import { applyWeekOrder } from '../lib/weekOrder.js';
 import { invalidateSchedule, usePlanSchedule } from '../lib/usePlanSchedule.js';
 import { formatDayKey, weekdayShort } from '../lib/planV2Progress.js';
 import PauseDialog from '../components/PauseDialog.jsx';
+import TravelDialog from '../components/TravelDialog.jsx';
 
 import Button from '../components/ui/Button.jsx';
 import Dialog from '../components/ui/Dialog.jsx';
@@ -42,6 +43,7 @@ function slotNoteFor(slot, today) {
   if (slot.status === 'paused') return 'Pausiert';
   if (slot.status === 'missed') return 'Verpasst';
   if (slot.status === 'active') return 'Läuft';
+  if (slot.travel) return `Unterwegs: ${slot.travel.label}`;
   if (slot.status === 'open' && slot.date < today) return 'Noch offen';
   if (slot.status !== 'done' || !slot.finished_at) return null;
   const doneOn = localDateKey(parseUtc(slot.finished_at));
@@ -57,6 +59,7 @@ export default function Kalender() {
   const { data: plan } = useQuery({ queryKey: ['plan'], queryFn: () => api.get('/plan'), retry: false });
 
   const [pauseOpen, setPauseOpen] = useState(false);
+  const [travelOpen, setTravelOpen] = useState(false);
   const { schedule } = usePlanSchedule();
   const v2 = schedule?.active_schema_version === 2 ? schedule.active : null;
 
@@ -157,9 +160,14 @@ export default function Kalender() {
             : 'Diese Woche nach Plan und tatsächlichem Verlauf — verpasste Tage rutschen nach hinten. Die übliche Wochenaufteilung steht im Plan.'}
         </p>
         {v2 && v2.status !== 'finished' && (
-          <Button variant="secondary" onClick={() => setPauseOpen(true)} style={{ marginTop: 12, fontSize: 14 }}>
-            {v2.pauses.some((p) => p.to_date >= v2.today) ? 'Pausen verwalten' : 'Pause eintragen'}
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 12 }}>
+            <Button variant="secondary" onClick={() => setPauseOpen(true)} style={{ fontSize: 14 }}>
+              {v2.pauses.some((p) => p.to_date >= v2.today) ? 'Pausen verwalten' : 'Pause eintragen'}
+            </Button>
+            <Button variant="secondary" onClick={() => setTravelOpen(true)} style={{ fontSize: 14 }}>
+              Unterwegs
+            </Button>
+          </div>
         )}
       </header>
 
@@ -350,6 +358,7 @@ export default function Kalender() {
         </div>
       )}
 
+      {v2 && travelOpen && <TravelDialog active={v2} onClose={() => setTravelOpen(false)} />}
       {v2 && pauseOpen && <PauseDialog active={v2} open onClose={() => setPauseOpen(false)} />}
 
       <Dialog open={Boolean(detail)} onClose={() => setDetail(null)} ariaLabel={detail?.day_name}>

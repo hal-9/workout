@@ -16,7 +16,10 @@ import RecoveryMap from '../components/RecoveryMap.jsx';
 import TrainingTree from '../components/TrainingTree.jsx';
 import WrappedStory from '../components/WrappedStory.jsx';
 import ProgressSummary, { deNum } from '../components/ProgressSummary.jsx';
-import PlanV2Progress from '../components/PlanV2Progress.jsx';
+import PlanV2Progress, { nextLabel } from '../components/PlanV2Progress.jsx';
+import TrendAreas from '../components/TrendAreas.jsx';
+import Milestones from '../components/Milestones.jsx';
+import { V2_TIMEZONE, localDateOf } from 'shared';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import Button from '../components/ui/Button.jsx';
 import Card from '../components/ui/Card.jsx';
@@ -121,6 +124,7 @@ export default function Fortschritt() {
   const [showAllExercises, setShowAllExercises] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [yearOpen, setYearOpen] = useState(false);
   // Entfernte Freunde verschwinden aus der Liste — dann zurueck auf die eigene Ansicht.
   if (selectedUserId !== null && others && !others.some((u) => u.id === selectedUserId)) {
     setSelectedUserId(null);
@@ -186,6 +190,9 @@ export default function Fortschritt() {
     retry: false,
     enabled: !viewPartner,
   });
+  const today = schedule?.active?.today ?? localDateOf(new Date(), V2_TIMEZONE);
+  // Rückblick aufs laufende Jahr ab Dezember, sonst aufs vergangene.
+  const reviewYear = Number(today.slice(0, 4)) - (today.slice(5, 7) === '12' ? 0 : 1);
   const progress = viewPartner ? partnerData : null;
   const highlights = progress?.highlights ?? [];
   const exercises = progress?.exercises ?? [];
@@ -362,15 +369,16 @@ export default function Fortschritt() {
 
       {!viewPartner && (
         <>
-          {v2 && (
-            <PlanV2Progress active={v2} today={schedule.today} companionGoals={me?.companion_goals} />
-          )}
           <ProgressSummary
             weekRecap={weekRecap}
             summary={summary}
             summaryError={summaryError}
             proposals={progression?.proposals ?? (progression === undefined ? null : [])}
+            next={v2 ? { label: nextLabel(v2), startable: Boolean(v2.next_slot) && v2.next_slot.status !== 'upcoming' } : null}
           />
+          {v2 && <PlanV2Progress active={v2} today={schedule.today} companionGoals={me?.companion_goals} plan={plan} />}
+          <TrendAreas today={today} hasPlan={Boolean(plan)} proposals={v2 ? progression?.proposals : null} />
+          <Milestones />
           {recapRange && <RecoveryMap sessions={recapRange.sessions} />}
           {wrappedLatest?.available && (
             <button
@@ -401,6 +409,9 @@ export default function Fortschritt() {
               <Icon name="chevronRight" size={18} style={{ color: 'var(--muted)' }} />
             </button>
           )}
+          <Button variant="secondary" fullWidth onClick={() => setYearOpen(true)} style={{ marginBottom: 16 }}>
+            Jahresrückblick {reviewYear}
+          </Button>
           {treeOn && treeData && <TrainingTree weeks={treeData.weeks} />}
           <Button
             variant="secondary"
@@ -417,6 +428,7 @@ export default function Fortschritt() {
 
       {viewPartner && exerciseSection}
 
+      {yearOpen && <WrappedStory year={String(reviewYear)} onClose={() => setYearOpen(false)} />}
       {wrappedOpen && wrappedLatest?.month && (
         <WrappedStory month={wrappedLatest.month} onClose={() => setWrappedOpen(false)} />
       )}

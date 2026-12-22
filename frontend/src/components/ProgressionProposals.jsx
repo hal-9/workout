@@ -25,6 +25,7 @@ export default function ProgressionProposals({ proposals: list, deload, bare = f
 
   function refresh() {
     queryClient.invalidateQueries({ queryKey: ['plan'] });
+    queryClient.invalidateQueries({ queryKey: ['plan-schedule'] });
     queryClient.invalidateQueries({ queryKey: ['progression-proposals'] });
   }
 

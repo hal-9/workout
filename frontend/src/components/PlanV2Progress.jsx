@@ -1,11 +1,13 @@
-import { lazy, Suspense, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import {
   DEFAULT_STEP_GOALS,
+  MEASUREMENT_FIELDS,
   formatDayKey,
   formatStepGoal,
   isCheckpointWeek,
+  measurementText,
   nextCheckpoint,
   stepGoalForWeek,
   weekdayShort,
@@ -14,14 +16,15 @@ import Button from './ui/Button.jsx';
 import Card from './ui/Card.jsx';
 import Chip from './ui/Chip.jsx';
 import { useToast } from '../context/ToastContext.jsx';
-
-const MeasurementLog = lazy(() => import('./MeasurementLog.jsx'));
+import { useFeatures } from '../lib/health.js';
+import CheckpointDialog from './CheckpointDialog.jsx';
+import NextBlockDialog from './NextBlockDialog.jsx';
 
 const label = { fontSize: 13, color: 'var(--muted)' };
 const value = { fontSize: 15, fontWeight: 600, textAlign: 'right' };
 const row = { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, padding: '10px 0' };
 
-function nextLabel(active) {
+export function nextLabel(active) {
   if (active.status === 'finished') return 'Plan abgeschlossen';
   const slot = active.next_slot;
   if (!slot) return 'Diese Woche alles erledigt';
@@ -29,11 +32,28 @@ function nextLabel(active) {
   return `${slot.status === 'active' ? 'Läuft · ' : ''}${day} · ${slot.name}`;
 }
 
+const CHECKPOINT_ACTION = { open: 'starten', missed: 'nachtragen', draft: 'fortsetzen', skipped: 'doch machen', done: 'ansehen oder korrigieren' };
+
+// Abschluss nach der letzten Woche: Termine und was die Tests gegenüber vorher zeigen.
+function finalReport(checkpoint, active) {
+  const due = active.slots.filter((s) => s.status !== 'paused');
+  const done = due.filter((s) => s.status === 'done').length;
+  const better = checkpoint.tests.filter((t) => t.compare?.change).map((t) => {
+    const f = MEASUREMENT_FIELDS.find((x) => x.key === t.metric);
+    const sign = t.compare.change > 0 ? '+' : '−';
+    return `${f.label} ${sign}${measurementText(Math.abs(t.compare.change))} ${f.unit}`;
+  });
+  return `Abschluss: ${done} von ${due.length} Terminen.${better.length ? ` Seit dem letzten Test: ${better.join(', ')}.` : ''}`;
+}
+
 // Knapper Kopf für v2-Pläne: Woche, Termine, nächste Handlung, Checkpoints, Begleitziele.
-export default function PlanV2Progress({ active, today, companionGoals }) {
+export default function PlanV2Progress({ active, today, companionGoals, plan }) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
-  const [logOpen, setLogOpen] = useState(false);
+  const features = useFeatures();
+  const [openWeek, setOpenWeek] = useState(null);
+  const [blockOpen, setBlockOpen] = useState(false);
+  const { data: view } = useQuery({ queryKey: ['checkpoints'], queryFn: () => api.get('/plan/checkpoints'), retry: false });
 
   const saveGoals = useMutation({
     mutationFn: (on) => api.put('/me/companion-goals', { goals: { steps: on ? DEFAULT_STEP_GOALS.steps : null } }),
@@ -46,7 +66,10 @@ export default function PlanV2Progress({ active, today, companionGoals }) {
   const upcoming = nextCheckpoint(checkpoints, day);
   const stepsOn = Boolean(companionGoals?.steps);
   const stepGoal = formatStepGoal(stepGoalForWeek(companionGoals, active.week));
-  const suggestLog = isCheckpointWeek(checkpoints, day);
+  const inCheckpointWeek = isCheckpointWeek(checkpoints, day);
+  const started = (view?.checkpoints ?? []).filter((c) => c.status !== 'upcoming');
+  const lastDone = view?.checkpoints.findLast((c) => c.final && c.status === 'done');
+  const ending = active.status === 'finished' || active.week >= active.weeks - 1;
 
   return (
     <>
@@ -57,10 +80,6 @@ export default function PlanV2Progress({ active, today, companionGoals }) {
         {active.week && <p style={{ ...label, margin: '2px 0 4px' }}>{active.name}</p>}
 
         <div className="px-rows">
-          <div style={row}>
-            <span style={label}>Als Nächstes</span>
-            <span style={value}>{nextLabel(active)}</span>
-          </div>
           {checkpoints.length > 0 && (
             <div style={row}>
               <span style={label}>Checkpoints</span>
@@ -105,24 +124,19 @@ export default function PlanV2Progress({ active, today, companionGoals }) {
           </div>
         </div>
 
-        {suggestLog && !logOpen && (
-          <p style={{ ...label, margin: '8px 0 0' }}>Checkpoint-Woche — guter Zeitpunkt für Messwerte (freiwillig).</p>
+        {inCheckpointWeek && <p style={{ ...label, margin: '8px 0 0' }}>Checkpoint-Woche. Die Tests sind freiwillig.</p>}
+        {started.map((c) => (
+          <Button key={c.week} variant="secondary" fullWidth onClick={() => setOpenWeek(c.week)} style={{ marginTop: 10 }}>
+            Checkpoint Woche {c.week}: {CHECKPOINT_ACTION[c.status]}
+          </Button>
+        ))}
+        {lastDone && <p style={{ ...label, margin: '10px 0 0' }}>{finalReport(lastDone, active)}</p>}
+        {ending && plan?.schema_version === 2 && features.coaching && (
+          <Button fullWidth onClick={() => setBlockOpen(true)} style={{ marginTop: 10 }}>Nächsten Block ansehen</Button>
         )}
-        <Button
-          variant="secondary"
-          fullWidth
-          ariaPressed={logOpen}
-          onClick={() => setLogOpen((o) => !o)}
-          style={{ marginTop: 12 }}
-        >
-          {logOpen ? 'Messwerte ausblenden' : 'Messwerte eintragen'}
-        </Button>
       </Card>
-      {logOpen && (
-        <Suspense fallback={null}>
-          <MeasurementLog today={day} />
-        </Suspense>
-      )}
+      {openWeek != null && <CheckpointDialog key={openWeek} checkpoint={started.find((c) => c.week === openWeek)} today={day} onClose={() => setOpenWeek(null)} />}
+      {blockOpen && <NextBlockDialog plan={plan} onClose={() => setBlockOpen(false)} />}
     </>
   );
 }

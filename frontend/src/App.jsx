@@ -19,6 +19,8 @@ const Plan = lazy(() => import('./screens/Plan.jsx'));
 const Fortschritt = lazy(() => import('./screens/Fortschritt.jsx'));
 const Freunde = lazy(() => import('./screens/Freunde.jsx'));
 const Kalender = lazy(() => import('./screens/Kalender.jsx'));
+const Woche = lazy(() => import('./screens/Woche.jsx'));
+const Mahlzeiten = lazy(() => import('./screens/Mahlzeiten.jsx'));
 const Auswertung = lazy(() => import('./screens/Auswertung.jsx'));
 
 // Kalibrierseite für die Muskelzonen — nur im Dev-Server, nie im Build.
@@ -107,6 +109,8 @@ export default function App() {
       <Route path="/fortschritt" element={<AuthGuard><Fortschritt /></AuthGuard>} />
       <Route path="/freunde" element={<AuthGuard><Freunde /></AuthGuard>} />
       <Route path="/kalender" element={<AuthGuard><Kalender /></AuthGuard>} />
+      <Route path="/woche" element={<AuthGuard><Woche /></AuthGuard>} />
+      <Route path="/mahlzeiten" element={<AuthGuard><Mahlzeiten /></AuthGuard>} />
       <Route path="/session/:id/auswertung" element={<AuthGuard><Auswertung /></AuthGuard>} />
       {MuscleDev && (
         <Route path="/dev/muskeln" element={<Suspense fallback={null}><MuscleDev /></Suspense>} />
