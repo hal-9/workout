@@ -4,6 +4,7 @@ import { formatRecordValue, primaryBest } from '../lib/records.js';
 import { useState } from 'react';
 import { useScrollLock } from '../lib/scrollLock.js';
 import Button from './ui/Button.jsx';
+import ExerciseNote from './ExerciseNote.jsx';
 import MuscleModal from './MuscleModal.jsx';
 
 const rowStyle = {
@@ -18,7 +19,7 @@ const rowStyle = {
 const labelStyle = { color: 'var(--muted)' };
 const valueStyle = { fontFamily: 'var(--font-mono)', fontSize: 12, textAlign: 'right' };
 
-export default function ExerciseDetailSheet({ exercise, best, onClose }) {
+export default function ExerciseDetailSheet({ exercise, best, revisionGroup = null, noteLocation = '', onClose }) {
   useScrollLock();
   // Muskelansicht direkt aus den Details — der Fokus hat dafür keinen eigenen Link mehr.
   const [showMuscles, setShowMuscles] = useState(false);
@@ -33,7 +34,8 @@ export default function ExerciseDetailSheet({ exercise, best, onClose }) {
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') onClose();
+        // Nur eigene Tasten: Enter/Leertaste in der Notiz darf das Sheet nicht schließen.
+        if (e.key === 'Escape' || (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' '))) onClose();
       }}
       aria-label="Details schließen"
       style={{
@@ -136,6 +138,8 @@ export default function ExerciseDetailSheet({ exercise, best, onClose }) {
             </div>
           )}
         </div>
+
+        <ExerciseNote exerciseId={exercise.id} revisionGroup={revisionGroup} location={noteLocation} />
 
         <Button variant="secondary" fullWidth onClick={() => setShowMuscles(true)} style={{ marginTop: 16 }}>
           Muskeln ansehen

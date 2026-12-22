@@ -50,12 +50,15 @@ import { usePlanSchedule } from '../lib/usePlanSchedule.js';
 import { useOnline } from '../lib/useOnline.js';
 import { useRestTimer } from '../lib/useRestTimer.js';
 import { resolveSession } from 'shared';
-import { formatDay, formatMinutes, pickSlot, restAfter, snapshotDay, splitV2Phases, v2RowPayload } from '../lib/planV2Today.js';
+import { applyBudget, estimateMinutes } from 'shared/sessionFit';
+import { noteFor, useExerciseNotes } from '../lib/exerciseNotes.js';
+import { fitRows, formatDay, formatMinutes, formatSpan, pickSlot, restAfter, snapshotDay, splitV2Phases, v2RowPayload } from '../lib/planV2Today.js';
 import IntervalCard from '../components/IntervalCard.jsx';
 import CooldownList from '../components/heute/CooldownList.jsx';
 import EffortPicker from '../components/heute/EffortPicker.jsx';
 import PendingPlanCard from '../components/heute/PendingPlanCard.jsx';
 import SessionNote from '../components/heute/SessionNote.jsx';
+import BudgetDialog from '../components/heute/BudgetDialog.jsx';
 import SlotDialog from '../components/heute/SlotDialog.jsx';
 import V2Options from '../components/heute/V2Options.jsx';
 
@@ -89,6 +92,12 @@ const ExerciseSwapSheet = lazy(() => import('../components/ExerciseSwapSheet.jsx
 const ReadinessDialog = lazy(() => import('../components/ReadinessDialog.jsx'));
 const WrappedStory = lazy(() => import('../components/WrappedStory.jsx'));
 const ProgressionProposals = lazy(() => import('../components/ProgressionProposals.jsx'));
+
+// Tag aus dem Snapshot, um ein Zeitbudget gekürzt.
+function budgetDay(snapshot, budget) {
+  const day = snapshotDay(snapshot);
+  return day && budget ? { ...day, exercises: applyBudget(day.exercises, budget) } : day;
+}
 
 export default function Heute() {
   const navigate = useNavigate();
@@ -150,6 +159,10 @@ export default function Heute() {
   const [v2Mode, setV2Mode] = useState('normal');
   const [v2Alternatives, setV2Alternatives] = useState(null);
   const [v2Snapshot, setV2Snapshot] = useState(null);
+  // Zeitbudget: { minutes, removed, sets } — vor dem Start lokal, danach in der Session.
+  const [v2Budget, setV2Budget] = useState(null);
+  const [budgetOpen, setBudgetOpen] = useState(false);
+  const { notes } = useExerciseNotes(v2View?.revision_group ?? null);
   const [rirByExercise, setRirByExercise] = useState({});
   const [intervalProgress, setIntervalProgress] = useState({});
   const [reloadTick, setReloadTick] = useState(0);
@@ -278,6 +291,16 @@ export default function Heute() {
     }
   }, [isV2, v2View, recent, slot]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Neuer Tag oder Pause: ohne laufende Session neu wählen, statt an gestern festzuhalten.
+  const slotPaused = slot && v2View?.slots.some((s) => s.date === slot.date && s.day_key === slot.day_key && s.status === 'paused');
+  const scheduleDayRef = useRef(null);
+  useEffect(() => {
+    if (!v2View) return;
+    const changed = scheduleDayRef.current && scheduleDayRef.current !== v2View.today;
+    scheduleDayRef.current = v2View.today;
+    if ((changed || slotPaused) && !sessionId) setSlot(null);
+  }, [v2View, slotPaused, sessionId]);
+
   useEffect(() => {
     if (isV2 || dayKey || !plan?.days?.length || !recent) return;
     const active = freshActiveSession();
@@ -346,6 +369,7 @@ export default function Heute() {
         setV2Snapshot(snapshot);
         setV2Mode(snapshot?.mode ?? 'normal');
         setV2Alternatives(null);
+        setV2Budget(resumed?.adaptations?.budget ?? null);
         setRirByExercise(Object.fromEntries((resumed?.rpe ?? []).map((entry) => [entry.exercise_id, entry.rir])));
         setIntervalProgress(Object.fromEntries((resumed?.interval_progress ?? []).map((p) => [p.exercise_id, p])));
         clientRequestRef.current = null;
@@ -353,7 +377,7 @@ export default function Heute() {
       setLightOffer(false);
       setReadinessHints(resumed?.readiness ? readinessAdaptations(resumed.readiness) : null);
 
-      const day = applyReplacements(isV2 ? snapshotDay(snapshot) : plan.days.find((d) => d.key === dayKey), replacedList);
+      const day = applyReplacements(isV2 ? budgetDay(snapshot, resumed?.adaptations?.budget) : plan.days.find((d) => d.key === dayKey), replacedList);
       const initial = {};
       for (const ex of day.exercises) {
         initial[ex.id] = buildRows(ex, targetSetsFor(historyRes, ex.id), resumedByExercise[ex.id], light);
@@ -389,13 +413,17 @@ export default function Heute() {
             mode: v2Mode,
             client_request_id: clientRequestRef.current,
             alternatives: v2Alternatives ?? v2View?.user_state?.alternatives ?? [],
+            ...(v2Budget && { budget: v2Budget.minutes }),
           }
         : { day_key: dayKey };
       sessionPromiseRef.current = api
         .post('/sessions', body)
         .then((res) => {
           setSessionId(res.session_id);
-          if (isV2 && res.resolved) setV2Snapshot(res.resolved);
+          if (isV2 && res.resolved) {
+            setV2Snapshot(res.resolved);
+            setV2Budget(res.adaptations?.budget ?? null);
+          }
           // Neu laden, damit der Offline-Cache die laufende Session kennt.
           queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
           return res.session_id;
@@ -664,11 +692,56 @@ export default function Heute() {
     setV2Mode(mode);
     setV2Alternatives(alternatives);
     setV2Snapshot(snapshot);
+    setV2Budget(null);
     setLightOffer(false);
     setSetsByExercise(
       Object.fromEntries(
         snapshot.exercises.map((ex) => [ex.id, buildRows(ex, targetSetsFor(historyRes, ex.id), null, false)])
       )
+    );
+  }
+
+  // Kürzung (oder null = Original) auf Tag und offene Zeilen anwenden.
+  function applyBudgetLocally(budget) {
+    setV2Budget(budget);
+    const next = applyReplacements(budgetDay(v2Snapshot, budget), replaced);
+    setSetsByExercise((prev) => ({
+      ...prev,
+      ...Object.fromEntries(next.exercises.map((ex) => [ex.id, fitRows(ex, targetSetsFor(historyRes, ex.id), prev[ex.id])])),
+    }));
+  }
+
+  // Alles Lokale zuerst zum Server: die Vorschau muss jeden geloggten Satz kennen.
+  async function previewBudget(budget) {
+    if (sessionId) {
+      await setSync.flush();
+      return api.post('/sessions/preview', { session_id: sessionId, budget });
+    }
+    return api.post('/sessions/preview', {
+      plan_id: plan.plan_id,
+      scheduled_date: slot.date,
+      day_key: slot.day_key,
+      mode: v2Mode,
+      alternatives: v2Alternatives ?? v2View?.user_state?.alternatives ?? [],
+      budget,
+    });
+  }
+
+  async function confirmBudget(preview) {
+    if (sessionId) {
+      const res = await api.post(`/sessions/${sessionId}/budget`, { budget: preview.budget, version: preview.version });
+      applyBudgetLocally(res.adaptations.budget ?? null);
+      return;
+    }
+    if (preview.mode === 'short') return changeV2({ mode: 'short' });
+    applyBudgetLocally(
+      preview.budget == null
+        ? null
+        : {
+            minutes: preview.budget,
+            removed: preview.removed.map((r) => r.exercise_id),
+            sets: Object.fromEntries(preview.reduced.map((r) => [r.exercise_id, r.to])),
+          }
     );
   }
 
@@ -782,7 +855,7 @@ export default function Heute() {
     clearTimeout(noteSaveRef.current);
     rest.skip();
     clearResumeState();
-    const dayPlan = applyReplacements(isV2 ? snapshotDay(v2Snapshot) : plan?.days?.find((d) => d.key === dayKey), replaced);
+    const dayPlan = applyReplacements(isV2 ? budgetDay(v2Snapshot, v2Budget) : plan?.days?.find((d) => d.key === dayKey), replaced);
     setCompletion({
       session_id: res.session_id,
       summary: res.summary,
@@ -925,7 +998,7 @@ export default function Heute() {
     );
   }
 
-  const planDayRaw = isV2 ? snapshotDay(v2Snapshot) : plan.days.find((d) => d.key === dayKey);
+  const planDayRaw = isV2 ? budgetDay(v2Snapshot, v2Budget) : plan.days.find((d) => d.key === dayKey);
   const v2Slot = isV2 && slot ? v2View?.week_slots.find((s) => s.date === slot.date && s.day_key === slot.day_key) : null;
   const v2Locked = Boolean(sessionId) && Object.values(setsByExercise).some((rows) => rows.some((r) => r.logged));
   // Session-Tausche zuerst (Ersatz steht an der Stelle des Originals), dann ggf.
@@ -988,16 +1061,43 @@ export default function Heute() {
   });
   // v2: Planangabe statt Schätzung (Intervalle und Gehphasen kennt die Schätzung nicht).
   const estimateLabel = isV2
-    ? v2Snapshot?.mode === 'short'
-      ? '15–20 min'
-      : formatMinutes(v2Snapshot?.day.minutes)
+    ? v2Budget
+      ? formatSpan(estimateMinutes({ full: v2Snapshot.exercises, remaining: day?.exercises ?? [], minutes: v2Snapshot.mode === 'light' ? null : v2Snapshot.day.minutes }))
+      : v2Snapshot?.mode === 'short'
+        ? '15–20 min'
+        : formatMinutes(v2Snapshot?.day.minutes)
     : formatEstimate(estimateWorkoutSeconds(mainExercises, cooldownExercises));
+  const completedRows = Object.fromEntries(
+    Object.entries(setsByExercise).map(([id, rows]) => [id, rows.filter((r) => r.logged).length])
+  );
+  const median = isV2 && v2Snapshot ? v2View?.durations?.[`${v2Snapshot.day_key}|${v2Snapshot.mode}`] ?? null : null;
+  const remaining = estimateMinutes({
+    full: isV2 && v2Snapshot ? v2Snapshot.exercises : day?.exercises ?? [],
+    remaining: day?.exercises ?? [],
+    completed: completedRows,
+    minutes: isV2 && v2Snapshot?.mode !== 'light' ? v2Snapshot?.day.minutes : null,
+    median,
+  });
+  // Termin außerhalb dieser Woche: ansehen ja, starten erst dann.
+  const upcomingSlot = isV2 && slot && !v2Slot && !sessionId ? slot : null;
+  const isV2RestToday =
+    isV2 && !sessionId && v2View?.status === 'running' && !v2View.slots.some((s) => s.date === v2View.today && s.status !== 'paused');
+  const nextV2 = isV2 ? v2View?.next_slot : null;
+  // Erster Termin nach einer Pause: ruhig wieder einsteigen, die Wahl bleibt offen.
+  const returning =
+    isV2 && !sessionId && slot
+      ? v2View?.pauses.find((p) => p.to_date < v2View.today && !v2View.slots.some((s) => s.status === 'done' && s.date > p.to_date)
+          && v2View.slots.some((s) => s.status === 'paused' && s.date >= p.from_date && s.date <= p.to_date))
+      : null;
   const cta = buildCta();
 
   // Ein Zustand, eine Aktion: vor dem Training, laufende Session, alles
   // erledigt, Pausentag. Der Rest der Seite bleibt Kontext.
   function buildCta() {
     if (!day) return null;
+    if (upcomingSlot) {
+      return { label: `Startet am ${formatDay(upcomingSlot.date)}`, sublabel: 'Diese Woche ist nichts mehr offen', variant: 'secondary', disabled: true, onClick: () => {} };
+    }
     if (showRestartGate && isV2) {
       return { label: 'Termin erledigt', sublabel: 'Anderen Termin über den Titel wählen', variant: 'secondary', disabled: true, onClick: () => {} };
     }
@@ -1034,9 +1134,9 @@ export default function Heute() {
     const startSublabel = [estimateLabel, `${totalPlannedSets} Sätze`, `${mainExercises.length} ${exerciseWord}`]
       .filter(Boolean)
       .join(' · ');
-    if (isRestToday && !sessionId) {
+    if ((isRestToday || isV2RestToday) && !sessionId) {
       return {
-        label: 'Trotzdem trainieren',
+        label: isV2 ? 'Termin vorziehen' : 'Trotzdem trainieren',
         sublabel: startSublabel,
         variant: 'secondary',
         disabled: focusDisabled || !nextOpenExercise,
@@ -1108,7 +1208,7 @@ export default function Heute() {
         }
       />
 
-      {!isV2 && schedule?.pending && <PendingPlanCard pending={schedule.pending} />}
+      {!isV2 && !sessionId && schedule?.pending && <PendingPlanCard pending={schedule.pending} />}
       {isV2 && v2View && v2View.status !== 'running' && (
         <Card style={{ marginBottom: 12 }}>
           <div style={{ fontWeight: 700, fontSize: 22, lineHeight: 1.15, letterSpacing: '-0.02em' }}>
@@ -1127,6 +1227,27 @@ export default function Heute() {
           <div style={{ fontWeight: 700, fontSize: 22, lineHeight: 1.15, letterSpacing: '-0.02em' }}>Ruhetag</div>
           <div style={{ marginTop: 6, fontSize: 14, color: 'var(--muted)' }}>
             Als Nächstes: {nextOpenEntry.name} am {weekdayName(WEEKDAYS[nextOpenEntry.projectedIdx])}.
+          </div>
+        </Card>
+      )}
+
+      {isV2RestToday && (
+        <Card style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 700, fontSize: 22, lineHeight: 1.15, letterSpacing: '-0.02em' }}>
+            {v2View.week_paused ? 'Diese Woche pausiert' : 'Heute kein Termin'}
+          </div>
+          <div style={{ marginTop: 6, fontSize: 14, lineHeight: 1.45, color: 'var(--muted)' }}>
+            {nextV2 && `Als Nächstes: ${nextV2.name}, ${formatDay(nextV2.date)}. `}
+            Freiwillig: ein Spaziergang oder ein paar Minuten Beweglichkeit.
+          </div>
+        </Card>
+      )}
+
+      {returning && !isV2RestToday && (
+        <Card style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 600, fontSize: 16 }}>Schön, dass du wieder da bist</div>
+          <div style={{ marginTop: 4, fontSize: 14, lineHeight: 1.45, color: 'var(--muted)' }}>
+            Nach der Pause kannst du normal, leicht oder kurz einsteigen. Alles zählt als Termin.
           </div>
         </Card>
       )}
@@ -1213,6 +1334,17 @@ export default function Heute() {
               onChange={changeV2}
             />
           )}
+          {isV2 && v2Snapshot && !showRestartGate && !upcomingSlot && v2Snapshot.mode !== 'short' && !mainDone && (
+            <button
+              type="button"
+              onClick={() => setBudgetOpen(true)}
+              disabled={!isOnline || finishPending}
+              className="hx-row"
+              style={{ marginTop: 8, minHeight: 44, padding: 0, background: 'none', border: 'none', color: 'var(--text)', fontSize: 14, fontWeight: 500, textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' }}
+            >
+              {v2Budget ? `Auf ${v2Budget.minutes} min gekürzt · ändern` : 'Weniger Zeit?'}
+            </button>
+          )}
           {(doneExerciseCount > 0 || sessionId) && (
             <div style={{ marginTop: 18, display: 'flex', gap: 12, alignItems: 'center' }}>
               {/* Ein Segment pro Übung, erledigte grün — wie die Leiste im Fokus. */}
@@ -1279,7 +1411,10 @@ export default function Heute() {
           }}
         >
           {/* Satzzahl steht im CTA-Sublabel — hier bleibt die Laufzeit. */}
-          <span>{sessionStartedAt && <ElapsedTimer startedAt={sessionStartedAt} variant="minutes" />}</span>
+          <span>
+            {sessionStartedAt && <ElapsedTimer startedAt={sessionStartedAt} variant="minutes" />}
+            {remaining.max > 0 && `${sessionStartedAt ? ' · ' : ''}noch ${formatSpan(remaining)}${remaining.source === 'estimate' ? ' (Schätzung)' : ''}`}
+          </span>
           <button
             onClick={() => (discardConfirm ? discardSession() : setDiscardConfirm(true))}
             onBlur={() => setDiscardConfirm(false)}
@@ -1301,7 +1436,7 @@ export default function Heute() {
         </div>
       )}
 
-      {progression?.proposals?.length > 0 && (
+      {!sessionId && progression?.proposals?.length > 0 && (
         <div style={{ marginBottom: 12 }}>
           <button
             type="button"
@@ -1533,7 +1668,7 @@ export default function Heute() {
         </>
       )}
 
-      {wrappedLatest?.available && !wrappedLatest.seen && !wrappedOpen && (
+      {!sessionId && wrappedLatest?.available && !wrappedLatest.seen && !wrappedOpen && (
         <Card style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
           <span
             aria-hidden="true"
@@ -1573,6 +1708,7 @@ export default function Heute() {
           rest={rest}
           onClose={() => setFocusExerciseId(null)}
           replacedFrom={replacedNames.get(focusExercise.id) ?? null}
+          note={noteFor(notes, focusExercise.id)?.note ?? null}
           onLogCurrentSet={() => handleLogFocusSet(focusExercise)}
           onRemoveSet={(i) => toggleSet(focusExercise, i)}
           onEditSet={(i, field, change) => editSet(focusExercise, i, field, change)}
@@ -1697,6 +1833,21 @@ export default function Heute() {
         )}
       </Dialog>
 
+      {budgetOpen && (
+        <BudgetDialog
+          open
+          onClose={() => setBudgetOpen(false)}
+          current={v2Budget?.minutes ?? null}
+          running={Boolean(sessionId)}
+          preview={previewBudget}
+          confirm={confirmBudget}
+          onShort={() => {
+            setBudgetOpen(false);
+            changeV2({ mode: 'short' });
+          }}
+        />
+      )}
+
       {readinessOpen && (
         <Suspense fallback={null}>
           <ReadinessDialog open onClose={() => setReadinessOpen(false)} onSubmit={handleReadiness} />
@@ -1724,6 +1875,7 @@ export default function Heute() {
         <ExerciseDetailSheet
           exercise={detailExercise}
           best={bests.get(detailExercise.id)}
+          revisionGroup={v2View?.revision_group ?? null}
           onClose={() => setDetailExercise(null)}
         />
       )}
@@ -1740,6 +1892,7 @@ export default function Heute() {
             stats={completion.stats}
             records={completion.records}
             dayName={completion.day_name}
+            nextLabel={isV2 && nextV2 && nextV2.date !== slot?.date ? `${nextV2.name}, ${formatDay(nextV2.date)}` : null}
             onDone={leaveCompletion}
           />
         </Suspense>

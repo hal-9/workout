@@ -72,7 +72,7 @@ function StarIcon() {
   );
 }
 
-export default function WorkoutCompleteOverlay({ stats, records = [], dayName, onDone }) {
+export default function WorkoutCompleteOverlay({ stats, records = [], dayName, nextLabel = null, onDone }) {
   const [reduced] = useState(prefersReducedMotion);
   useScrollLock();
   const animate = !reduced;
@@ -260,6 +260,12 @@ export default function WorkoutCompleteOverlay({ stats, records = [], dayName, o
               <div style={{ fontSize: 13, opacity: 0.8, marginTop: 8 }}>+{records.length - 3} weitere</div>
             )}
           </div>
+        )}
+
+        {nextLabel && (
+          <p className="stage-rise" style={{ margin: '18px 0 0', fontSize: 15, '--delay': '800ms' }}>
+            Als Nächstes: {nextLabel}
+          </p>
         )}
 
         <div className="stage-rise" style={{ '--delay': '860ms' }}>

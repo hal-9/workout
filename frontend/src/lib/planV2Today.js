@@ -1,4 +1,5 @@
-import { rowPayload } from './workoutRows.js';
+import { plannedSetCount } from './setRows.js';
+import { rebuildOpenRows, rowPayload } from './workoutRows.js';
 
 // Heute-Ansicht für Pläne mit schema_version 2. Rechenregeln (Sätze, RIR,
 // Intervallstufe) stehen im Snapshot aus shared/resolveSession — hier nur Anzeige.
@@ -113,3 +114,13 @@ export const V2_MODE_LABELS = { normal: 'Normal', light: 'Leicht', short: 'Kurz'
 export const formatMinutes = (m) => (Array.isArray(m) ? `${m[0]}–${m[1]} min` : m ? `~${m} min` : null);
 export const formatDay = (iso) =>
   new Date(`${iso}T12:00:00Z`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+export const formatSpan = ({ min, max }) => (min === max ? `ca. ${min} min` : `ca. ${min}–${max} min`);
+
+/** Zeilen an eine geänderte Satzzahl anpassen: Geloggtes und schon Eingetragenes bleibt. */
+export function fitRows(exercise, prefill, previous = []) {
+  const planned = plannedSetCount(exercise);
+  const kept = new Map(previous.map((r) => [r.set_number, r]));
+  return rebuildOpenRows(exercise, prefill, previous, false)
+    .filter((r) => r.logged || r.set_number <= planned)
+    .map((r) => kept.get(r.set_number) ?? r);
+}

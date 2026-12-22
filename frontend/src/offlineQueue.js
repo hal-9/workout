@@ -84,13 +84,15 @@ const idbStore = {
 function keyFor(userId, sessionId, operation, payload) {
   const base = `u${userId}:s${sessionId}`;
   if (operation === 'finish') return `${base}:finish`;
+  if (operation === 'note') return `${base}:note:${payload.exercise_id}:${payload.location}`;
   if (EVENT_HANDLERS[operation]) return `${base}:${operation}:${payload.exercise_id}`;
   return `${base}:set:${payload.exercise_id}:${payload.set_number}`;
 }
 
 const newRev = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-const EVENT_HANDLERS = { interval: 'postInterval', rpe: 'postRpe' };
+// `note` gehört zu keinem Workout (sessionId 'notes'), nutzt aber dieselbe Zustellung.
+const EVENT_HANDLERS = { interval: 'postInterval', rpe: 'postRpe', note: 'putNote' };
 
 const ownedBy = (userId) => (e) => e.userId != null && e.userId === userId;
 // Einträge ohne Account-Bindung: Besitzer unbekannt, nie automatisch senden.
@@ -150,6 +152,11 @@ const defaultHandlers = {
   // v2-Ereignisse mit stabiler event_id: Intervall-Fortschritt (seq-geschützt) und RIR.
   postInterval: (sessionId, payload) => api.post(`/sessions/${sessionId}/interval`, payload),
   postRpe: (sessionId, payload) => api.post(`/sessions/${sessionId}/rpe`, payload),
+  putNote: (_sessionId, { exercise_id, location, note, revision_group }) => {
+    const path = `/exercise-notes/${encodeURIComponent(exercise_id)}`;
+    if (note) return api.put(path, { location, note, revision_group });
+    return api.delete(`${path}?location=${location}${revision_group ? `&revision_group=${revision_group}` : ''}`);
+  },
 };
 
 function deliver(handlers, { operation, sessionId, payload }) {

@@ -120,6 +120,7 @@ export default function ExerciseFocus({
   elapsedLabel,
   rest,
   replacedFrom,
+  note = null,
   onClose,
   onLogCurrentSet,
   onRemoveSet,
@@ -437,6 +438,7 @@ export default function ExerciseFocus({
     ['Satz', `${viewIndex + 1} von ${rows.length}${reviewing ? ' · erledigt' : ''}`],
     targetValue && ['Ziel', targetValue],
     lastLabel && ['Letztes Mal', lastLabel],
+    note && ['Notiz', note],
   ].filter(Boolean);
   // Viele Sätze: Kiesel werden schmaler, erledigte zeigen nur noch die Wdh.
   const crowded = rows.length >= 5;

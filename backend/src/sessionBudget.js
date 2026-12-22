@@ -90,11 +90,16 @@ export function medianDurations(db, userId, revisionGroup) {
   );
 }
 
-function completedRows(db, sessionId) {
+function completedRows(db, session) {
+  const sessionId = session.id;
   const rows = db
     .prepare('SELECT exercise_id, MAX(set_number) AS n FROM set_logs WHERE session_id = ? GROUP BY exercise_id')
     .all(sessionId);
   const completed = Object.fromEntries(rows.map((r) => [r.exercise_id, r.n]));
+  // Getauschte Übung: ihre Sätze schützen den Platz des Originals.
+  for (const r of parseAdaptations(session.adaptations_json)?.replaced ?? []) {
+    if (completed[r.exercise?.id]) completed[r.original_id] = Math.max(completed[r.original_id] ?? 0, completed[r.exercise.id]);
+  }
   // Begonnenes Intervall ohne Satz: geschützt.
   for (const p of intervalProgressFor(db, sessionId)) completed[p.exercise_id] ??= 1;
   return completed;
@@ -139,7 +144,7 @@ function toAdaptation(fit) {
 
 function fitRunning(db, session, budget) {
   const snapshot = parseSnapshot(session.resolved_json);
-  const completed = completedRows(db, session.id);
+  const completed = completedRows(db, session);
   const own = priorities(db, session.user_id, session.revision_group);
   const medians = medianDurations(db, session.user_id, session.revision_group);
   const fit = fitSession(snapshot, budget, completed, own, { median: medians[`${session.day_key}|${snapshot.mode}`] });
