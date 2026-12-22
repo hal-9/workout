@@ -35,3 +35,11 @@ export function clearDraft() {
     /* siehe saveDraft */
   }
 }
+
+// Ein Entwurf passt nur zum gleichen Format — und bei v2 zur gleichen Revision,
+// sonst würde ein alter v1-Entwurf einen v2-Plan ersetzen.
+export function draftMatches(draft, plan) {
+  const version = (p) => p?.schema_version ?? 1;
+  if (version(draft?.plan) !== version(plan)) return false;
+  return version(plan) !== 2 || draft.plan.plan_id === plan.plan_id;
+}

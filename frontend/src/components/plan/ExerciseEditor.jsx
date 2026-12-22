@@ -42,13 +42,17 @@ const checkRowStyle = {
 
 const checkboxStyle = { width: 20, height: 20, flexShrink: 0, accentColor: 'var(--primary)' };
 
-export default function ExerciseEditor({ exercise, onChange }) {
+// v2: Typ, Phase, Regel und Referenzen hängen fachlich zusammen — hier nur
+// Werte ändern, die keine Referenz brechen (Satzzahl, Ziel, Gewicht, Pause, Texte).
+export default function ExerciseEditor({ exercise, onChange, v2 = false, dumbbells = null }) {
   const showReps = exercise.type === 'bw' || exercise.type === 'wt';
   const showWeight = exercise.type === 'wt';
-  const showSeconds = exercise.type === 'time' || exercise.type === 'cardio';
+  // Intervall-Dauer ergibt sich aus der ersten Stufe — nicht frei editierbar.
+  const showSeconds = (exercise.type === 'time' || exercise.type === 'cardio') && !(v2 && exercise.rule === 'interval');
+  const dumbbellSelect = v2 && exercise.equipment === 'kurzhantel' && dumbbells?.length;
   const isCooldown = exercise.phase === 'cooldown';
   const progression = effectiveProgression(exercise);
-  const showProgression = supportsProgression(exercise);
+  const showProgression = !v2 && supportsProgression(exercise);
   const incrementUnit = progression.type === 'weight' ? 'kg' : progression.type === 'duration' ? 'Sek.' : 'Wdh.';
 
   const handleTypeChange = (type) => {
@@ -92,7 +96,8 @@ export default function ExerciseEditor({ exercise, onChange }) {
       <select
         value={exercise.type}
         onChange={(e) => handleTypeChange(e.target.value)}
-        style={inputStyle}
+        disabled={v2}
+        style={{ ...inputStyle, opacity: v2 ? 0.6 : 1 }}
       >
         {EXERCISE_TYPES.map((opt) => (
           <option key={opt.value} value={opt.value}>
@@ -101,17 +106,19 @@ export default function ExerciseEditor({ exercise, onChange }) {
         ))}
       </select>
 
-      <label
-        style={checkRowStyle}
-      >
-        <input
-          type="checkbox"
-          style={checkboxStyle}
-          checked={isCooldown}
-          onChange={(e) => onChange({ ...exercise, phase: e.target.checked ? 'cooldown' : 'main' })}
-        />
-        Cooldown / Dehnung (zählt nicht in Fortschritt und Progression)
-      </label>
+      {!v2 && (
+        <label
+          style={checkRowStyle}
+        >
+          <input
+            type="checkbox"
+            style={checkboxStyle}
+            checked={isCooldown}
+            onChange={(e) => onChange({ ...exercise, phase: e.target.checked ? 'cooldown' : 'main' })}
+          />
+          Cooldown / Dehnung (zählt nicht in Fortschritt und Progression)
+        </label>
+      )}
 
       <label
         style={checkRowStyle}
@@ -162,9 +169,26 @@ export default function ExerciseEditor({ exercise, onChange }) {
         </>
       )}
 
-      {showWeight && (
+      {showWeight && dumbbellSelect && (
         <>
-          <label style={labelStyle}>Startgewicht (kg, optional)</label>
+          <label style={labelStyle}>Startgewicht (kg je Hantel)</label>
+          <select
+            value={exercise.default_weight_kg ?? ''}
+            onChange={(e) => onChange({ ...exercise, default_weight_kg: Number(e.target.value) })}
+            style={inputStyle}
+          >
+            {dumbbells.map((kg) => (
+              <option key={kg} value={kg}>
+                {kg.toLocaleString('de-DE')} kg
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+
+      {showWeight && !dumbbellSelect && (
+        <>
+          <label style={labelStyle}>{v2 ? 'Startgewicht (kg)' : 'Startgewicht (kg, optional)'}</label>
           <input
             type="number"
             min={0}
@@ -198,6 +222,21 @@ export default function ExerciseEditor({ exercise, onChange }) {
             }
             style={inputStyle}
             placeholder={exercise.type === 'cardio' ? 'z. B. 25' : 'z. B. 30'}
+          />
+        </>
+      )}
+
+      {v2 && (
+        <>
+          <label style={labelStyle}>Pause nach dem Satz (Sek.)</label>
+          <input
+            type="number"
+            min={0}
+            max={600}
+            step={5}
+            value={exercise.rest_seconds ?? ''}
+            onChange={(e) => onChange({ ...exercise, rest_seconds: e.target.value })}
+            style={inputStyle}
           />
         </>
       )}

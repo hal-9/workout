@@ -113,7 +113,12 @@ const defaultHandlers = {
   postSet: (sessionId, payload) => api.post(`/sessions/${sessionId}/sets`, payload),
   deleteSet: (sessionId, payload) => api.delete(`/sessions/${sessionId}/sets`, payload),
   postFinish: (sessionId, payload) => api.post(`/sessions/${sessionId}/finish`, payload),
+  // v2-Ereignisse mit stabiler event_id: Intervall-Fortschritt (seq-geschützt) und RIR.
+  postInterval: (sessionId, payload) => api.post(`/sessions/${sessionId}/interval`, payload),
+  postRpe: (sessionId, payload) => api.post(`/sessions/${sessionId}/rpe`, payload),
 };
+
+const EVENT_HANDLERS = { interval: 'postInterval', rpe: 'postRpe' };
 
 /**
  * Spielt die Warteschlange ab. Reihenfolge: alle Satz-Änderungen vor jedem
@@ -129,6 +134,7 @@ export async function replayWith(store, handlers, userId) {
   for (const entry of entries) {
     try {
       if (entry.operation === 'finish') await handlers.postFinish(entry.sessionId, entry.payload);
+      else if (EVENT_HANDLERS[entry.operation]) await handlers[EVENT_HANDLERS[entry.operation]](entry.sessionId, entry.payload);
       else if (entry.operation === 'delete') await handlers.deleteSet(entry.sessionId, entry.payload);
       else await handlers.postSet(entry.sessionId, entry.payload);
       await store.removeIfUnchanged(entry.key, entry.rev);
@@ -202,6 +208,21 @@ export function createSetSync({ store = idbStore, handlers = defaultHandlers, on
     },
     flush,
     /**
+     * v2-Ereignis (`interval` | `rpe`) senden, sonst einreihen. Pro Session und
+     * Übung zählt nur der letzte Stand; event_id/seq verhindern Doppelbuchung.
+     */
+    async event(sessionId, operation, payload) {
+      const key = `${operation}:${sessionId}:${payload.exercise_id}`;
+      try {
+        await handlers[EVENT_HANDLERS[operation]](sessionId, payload);
+        await store.remove(key);
+        return true;
+      } catch {
+        await put(key, sessionId, operation, payload);
+        return false;
+      }
+    },
+    /**
      * Workout abschließen — immer nach allen Satz-Änderungen. Bleibt für die
      * Session etwas offen (offline), reiht sich der Abschluss dahinter ein:
      * `{ queued: true }`. Sonst `{ queued: false, result }`. Lehnt der Server
@@ -232,7 +253,8 @@ export function createSetSync({ store = idbStore, handlers = defaultHandlers, on
 export function mergeQueuedSets(setLogs = [], entries = [], sessionId) {
   const byKey = new Map(setLogs.map((log) => [`${log.exercise_id}:${log.set_number}`, log]));
   for (const entry of entries) {
-    if (entry.sessionId !== sessionId || entry.failed || entry.operation === 'finish') continue;
+    if (entry.sessionId !== sessionId || entry.failed) continue;
+    if (entry.operation !== 'upsert' && entry.operation !== 'delete') continue;
     const key = `${entry.payload.exercise_id}:${entry.payload.set_number}`;
     if (entry.operation === 'delete') byKey.delete(key);
     else byKey.set(key, { ...byKey.get(key), ...entry.payload });

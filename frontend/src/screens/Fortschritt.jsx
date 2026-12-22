@@ -15,6 +15,7 @@ import RecoveryMap from '../components/RecoveryMap.jsx';
 import TrainingTree from '../components/TrainingTree.jsx';
 import WrappedStory from '../components/WrappedStory.jsx';
 import ProgressSummary, { deNum } from '../components/ProgressSummary.jsx';
+import PlanV2Progress from '../components/PlanV2Progress.jsx';
 import PageHeader from '../components/ui/PageHeader.jsx';
 import Button from '../components/ui/Button.jsx';
 import Card from '../components/ui/Card.jsx';
@@ -155,6 +156,12 @@ export default function Fortschritt() {
   const { data: plan } = useQuery({
     queryKey: ['plan'],
     queryFn: () => api.get('/plan'),
+    retry: false,
+    enabled: !viewPartner,
+  });
+  const { data: schedule } = useQuery({
+    queryKey: ['plan-schedule'],
+    queryFn: () => api.get('/plan/schedule'),
     retry: false,
     enabled: !viewPartner,
   });
@@ -356,6 +363,9 @@ export default function Fortschritt() {
 
       {!viewPartner && (
         <>
+          {schedule?.active_schema_version === 2 && schedule.active && (
+            <PlanV2Progress active={schedule.active} today={schedule.today} companionGoals={me?.companion_goals} />
+          )}
           <ProgressSummary
             weekRecap={weekRecap}
             summary={summary}

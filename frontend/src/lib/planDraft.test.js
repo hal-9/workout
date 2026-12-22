@@ -40,3 +40,14 @@ describe('planDraft', () => {
     expect(loadDraft(1000)).toBeNull();
   });
 });
+
+describe('draftMatches', () => {
+  it('v1-Entwurf passt nicht zu v2-Plan, v2 nur zur gleichen Revision', async () => {
+    const { draftMatches } = await import('./planDraft.js');
+    const v2 = { schema_version: 2, plan_id: 5 };
+    expect(draftMatches({ plan: { schema_version: 1 } }, v2)).toBe(false);
+    expect(draftMatches({ plan: { schema_version: 2, plan_id: 4 } }, v2)).toBe(false);
+    expect(draftMatches({ plan: { schema_version: 2, plan_id: 5 } }, v2)).toBe(true);
+    expect(draftMatches({ plan: { schema_version: 1, plan_id: 1 } }, { schema_version: 1, plan_id: 2 })).toBe(true);
+  });
+});

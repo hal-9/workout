@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { assignWeekdays, WEEKDAY_LABELS, WEEKDAYS } from '../../lib/schedule.js';
 import { formatExercisePrescription } from '../../lib/planDefaults.js';
+import { formatPlanDate, planV2Summary } from '../../lib/planV2View.js';
+import PlanExportButton from './PlanExportButton.jsx';
 import Button from '../ui/Button.jsx';
 import Icon from '../ui/Icon.jsx';
 
@@ -44,6 +46,11 @@ export default function PlanOverview({ plan, onEdit, onNewPlan }) {
   const [openDayKey, setOpenDayKey] = useState(plan.days[0]?.key ?? null);
   const weekdayMap = assignWeekdays(plan);
   const letterByKey = new Map(plan.days.map((d, i) => [d.key, dayLetter(i)]));
+  const v2 = plan.schema_version === 2 ? planV2Summary(plan) : null;
+  const cards = [
+    ...plan.days.map((day, index) => ({ day, letter: dayLetter(index) })),
+    ...(plan.short_day ? [{ day: plan.short_day, letter: 'K', label: 'Kurzprogramm' }] : []),
+  ];
 
   const weekStrip = WEEKDAYS.map((wd) => {
     const day = weekdayMap.get(wd);
@@ -62,7 +69,13 @@ export default function PlanOverview({ plan, onEdit, onNewPlan }) {
         <h3 style={{ margin: 0, fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em' }}>{plan.name}</h3>
         <div style={{ color: 'var(--muted)', fontSize: 14, marginTop: 4 }}>
           {plan.days.length} Trainingstage
+          {v2 && ` · ${v2.weeks} Wochen · ${v2.slots} Termine`}
         </div>
+        {v2 && (
+          <div style={{ color: 'var(--muted)', fontSize: 14, marginTop: 2 }}>
+            {formatPlanDate(v2.start_date)} – {formatPlanDate(v2.end_date)}
+          </div>
+        )}
         {/* Plan und Kalender zeigen bewusst Verschiedenes — das war bisher nirgends gesagt. */}
         <div style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.45, marginTop: 6 }}>
           Das ist die übliche Woche. Wie diese Woche tatsächlich liegt — inklusive verschobener
@@ -141,8 +154,11 @@ export default function PlanOverview({ plan, onEdit, onNewPlan }) {
         })}
       </div>
 
-      {plan.days.map((day, index) => {
+      {cards.map(({ day, letter, label }) => {
         const isOpen = openDayKey === day.key;
+        const meta = [label, day.focus, v2 && day.minutes && `${day.minutes[0]}–${day.minutes[1]} Min.`]
+          .filter(Boolean)
+          .join(' · ');
         return (
           <details
             key={day.key}
@@ -169,12 +185,12 @@ export default function PlanOverview({ plan, onEdit, onNewPlan }) {
                 gap: 12,
               }}
             >
-              <DayPebble active={isOpen}>{dayLetter(index)}</DayPebble>
+              <DayPebble active={isOpen}>{letter}</DayPebble>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', fontSize: 16, fontWeight: 600, lineHeight: 1.35 }}>{day.name}</span>
-                {day.focus && (
+                {meta && (
                   <span style={{ display: 'block', marginTop: 2, fontSize: 13, lineHeight: 1.45, color: 'var(--muted)' }}>
-                    {day.focus}
+                    {meta}
                   </span>
                 )}
               </span>
@@ -219,6 +235,11 @@ export default function PlanOverview({ plan, onEdit, onNewPlan }) {
           Neuer Plan
         </Button>
       </div>
+      {v2 && plan.plan_id && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
+          <PlanExportButton planId={plan.plan_id} name={plan.name} style={{ flex: 1 }} />
+        </div>
+      )}
     </div>
   );
 }

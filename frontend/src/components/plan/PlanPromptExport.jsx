@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { EQUIPMENT } from 'shared/muscles';
-import { buildPlanPrompt } from '../../lib/planPrompt.js';
+import { buildPlanPrompt, buildPlanPromptV2 } from '../../lib/planPrompt.js';
 import Button from '../ui/Button.jsx';
 import Card from '../ui/Card.jsx';
 import Icon from '../ui/Icon.jsx';
@@ -37,6 +37,7 @@ const fieldStyle = {
 const labelStyle = { display: 'block', fontSize: 13, color: 'var(--muted)', margin: '14px 0 6px' };
 
 export default function PlanPromptExport() {
+  const [version, setVersion] = useState(1);
   const [daysPerWeek, setDaysPerWeek] = useState(4);
   const [equipment, setEquipment] = useState(() => new Set(['koerpergewicht', 'kurzhantel']));
   const [goal, setGoal] = useState('');
@@ -46,8 +47,8 @@ export default function PlanPromptExport() {
   const promptRef = useRef(null);
 
   const prompt = useMemo(
-    () => buildPlanPrompt({ daysPerWeek, equipment, goal, notes }),
-    [daysPerWeek, equipment, goal, notes]
+    () => (version === 2 ? buildPlanPromptV2 : buildPlanPrompt)({ daysPerWeek, equipment, goal, notes }),
+    [version, daysPerWeek, equipment, goal, notes]
   );
 
   const toggleEquipment = (key) => {
@@ -77,6 +78,30 @@ export default function PlanPromptExport() {
       <p style={{ color: 'var(--muted)', fontSize: 14, lineHeight: 1.45, margin: '4px 0 0' }}>
         Angaben ausfüllen, Prompt kopieren, in deinen KI-Assistenten einfügen — das Ergebnis unten importieren.
       </p>
+
+      <span style={labelStyle}>Format</span>
+      <div className="neu-raised" style={{ display: 'flex', gap: 4, padding: 6, borderRadius: 24 }}>
+        {[
+          { value: 1, label: 'Wochenplan' },
+          { value: 2, label: 'Mit Zeitplan (v2)' },
+        ].map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={() => { setVersion(opt.value); setCopied(false); }}
+            aria-pressed={version === opt.value}
+            className="btn"
+            style={{ ...chipStyle(version === opt.value), flex: 1, justifyContent: 'center' }}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+      {version === 2 && (
+        <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.45, margin: '8px 0 0' }}>
+          Mit Startdatum, Wochenblöcken, Kurzprogramm und Laufintervallen. Ein Plan mit späterem Start wird vorgemerkt.
+        </p>
+      )}
 
       <label style={labelStyle} htmlFor="prompt-days">
         Trainingstage pro Woche

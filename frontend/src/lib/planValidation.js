@@ -1,4 +1,4 @@
-import { planSchema } from 'shared';
+import { parsePlan, planSchema } from 'shared';
 import { EXERCISE_TYPE_LABELS } from './planDefaults.js';
 
 const FIELD_LABELS = {
@@ -20,7 +20,27 @@ const FIELD_LABELS = {
   id: 'Übungs-ID',
   phase: 'Phase',
   music_url: 'Musik-Playlist',
+  start_date: 'Startdatum',
+  timezone: 'Zeitzone',
+  weeks: 'Wochen',
+  minutes: 'Minuten',
+  rest_seconds: 'Pause',
+  rule: 'Regel',
+  load_unit: 'Lasteinheit',
+  alternative: 'Alternative',
+  interval: 'Intervall',
+  zones: 'Muskelzonen',
+  equipment: 'Ausrüstung',
+  dumbbells_kg: 'Hanteln',
+  checkpoints: 'Checkpoints',
+  max_seconds: 'Maximaldauer',
+  weight_kg: 'Gewicht',
+  rir: 'RIR',
 };
+
+// v2-Sammlungen: Segment + Index → „Block 2“, Segment allein → Label.
+const INDEXED_LABELS = { blocks: 'Block', alternatives: 'Alternative' };
+const GROUP_LABELS = { short_day: 'Kurzprogramm', intervals: 'Intervalle', timed_targets: 'Zeitvorgaben', blocks: 'Blöcke' };
 
 function pathToGerman(path) {
   if (!path?.length) return 'Plan';
@@ -37,8 +57,18 @@ function pathToGerman(path) {
       i += 1;
       continue;
     }
-    if (FIELD_LABELS[segment]) {
+    if (INDEXED_LABELS[segment] && typeof path[i + 1] === 'number') {
+      parts.push(`${INDEXED_LABELS[segment]} ${path[i + 1] + 1}`);
+      i += 1;
+      continue;
+    }
+    if (GROUP_LABELS[segment]) {
+      parts.push(GROUP_LABELS[segment]);
+    } else if (FIELD_LABELS[segment]) {
       parts.push(FIELD_LABELS[segment]);
+    } else if (typeof segment === 'string' && /^[a-z-]+$/.test(segment)) {
+      // v2-Schlüssel (Intervall-ID, Übungs-ID in timed_targets) — roh zeigen.
+      parts.push(`„${segment}“`);
     }
   }
   return parts.join(', ') || 'Plan';
@@ -85,6 +115,11 @@ function messageToGerman(issue) {
 }
 
 export function validatePlan(plan) {
+  if (plan?.schema_version === 2) {
+    const parsed = parsePlan(plan);
+    if (parsed.success) return { ok: true, data: parsed.data, errors: [] };
+    return { ok: false, data: null, errors: parsed.issues.map((issue) => ({ path: issue.path, message: locatedMessage(issue) })) };
+  }
   const result = planSchema.safeParse(plan);
   if (result.success) {
     return { ok: true, data: result.data, errors: [] };
@@ -96,7 +131,11 @@ export function validatePlan(plan) {
   return { ok: false, data: null, errors };
 }
 
+// Issues aus parsePlan bzw. 422-Antworten tragen schon eine deutsche Meldung
+// (shared germanIssue) — hier nur noch den Ort voranstellen.
+const locatedMessage = (issue) => messageToGerman({ ...issue, code: 'custom' });
+
 export function formatZodDetails(details) {
   if (!details?.length) return [];
-  return details.map((issue) => messageToGerman(issue));
+  return details.map((issue) => locatedMessage(issue));
 }

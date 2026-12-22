@@ -48,6 +48,15 @@ import Icon from '../components/ui/Icon.jsx';
 import '../styles/heute.css';
 import LoadingScreen from '../components/ui/LoadingScreen.jsx';
 import { useRestTimer } from '../lib/useRestTimer.js';
+import { resolveSession } from 'shared';
+import { RIR_VALUES, pickSlot, restAfter, rirLabel, snapshotDay, splitV2Phases, v2RowPayload } from '../lib/planV2Today.js';
+import IntervalCard from '../components/IntervalCard.jsx';
+
+const V2_MODE_LABELS = { normal: 'Normal', light: 'Leicht', short: 'Kurz' };
+const newEventId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const formatMinutes = (m) => (Array.isArray(m) ? `${m[0]}–${m[1]} min` : m ? `~${m} min` : null);
+const formatDay = (iso) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 
 // Vorgabe fürs Workout aus /history: `targets` (letztes Mal, ggf. mit
 // übernommenem Plan-Schritt), ältere Server liefern nur `prefill`.
@@ -115,6 +124,14 @@ export default function Heute() {
   const cachedRecent = isOfflineError(recentQuery.error) ? cacheGet('sessions-recent') : null;
   const plan = planQuery.data ?? cachedPlan;
   const recent = recentQuery.data ?? cachedRecent;
+  // v2: Termine, Woche und Nutzerstand (Laufstufe, Varianten) kommen vom Server.
+  const isV2 = plan?.schema_version === 2;
+  const scheduleQuery = useQuery({ queryKey: ['plan-schedule'], queryFn: () => api.get('/plan/schedule'), retry: false });
+  useEffect(() => {
+    if (scheduleQuery.data) cacheSet('plan-schedule', scheduleQuery.data);
+  }, [scheduleQuery.data]);
+  const schedule = scheduleQuery.data ?? (isOfflineError(scheduleQuery.error) ? cacheGet('plan-schedule') : null);
+  const v2View = isV2 ? schedule?.active ?? null : null;
   const planLoading = planQuery.isLoading && !cachedPlan;
   const planError = planQuery.isError && !cachedPlan;
   const refetchPlan = planQuery.refetch;
@@ -145,6 +162,15 @@ export default function Heute() {
   const [proposalsOpen, setProposalsOpen] = useState(false);
 
   const [dayKey, setDayKey] = useState(null);
+  // v2: gewählter Termin, Modus vor dem Start, Varianten und der Snapshot, aus dem die Rows stammen.
+  const [slot, setSlot] = useState(null);
+  const [v2Mode, setV2Mode] = useState('normal');
+  const [v2Alternatives, setV2Alternatives] = useState(null);
+  const [v2Snapshot, setV2Snapshot] = useState(null);
+  const [rirByExercise, setRirByExercise] = useState({});
+  const [intervalProgress, setIntervalProgress] = useState({});
+  const [reloadTick, setReloadTick] = useState(0);
+  const clientRequestRef = useRef(null);
   const [sessionId, setSessionId] = useState(null);
   const sessionPromiseRef = useRef(null);
   const [setsByExercise, setSetsByExercise] = useState({});
@@ -248,10 +274,14 @@ export default function Heute() {
   const projection = orderedPlan ? projectWeek(orderedPlan, doneThisWeek) : { days: [], nextKey: null, todayEntry: null, trainedToday: false };
   const nextDayKey = projection.nextKey;
   const projectionByKey = new Map(projection.days.map((e) => [e.key, e]));
-  const progress = plan ? weekProgress(plan, doneThisWeek) : { done: 0, total: 0 };
+  const progress = isV2
+    ? { done: v2View?.done_this_week ?? 0, total: v2View?.planned_this_week ?? 0 }
+    : plan
+      ? weekProgress(plan, doneThisWeek)
+      : { done: 0, total: 0 };
   // Pausentag: heute ist kein Workout projiziert, aber es steht noch eines an.
   const nextOpenEntry = projection.days.find((e) => e.projectedIdx != null);
-  const isRestToday = !projection.todayEntry && !projection.trainedToday && Boolean(nextOpenEntry);
+  const isRestToday = !isV2 && !projection.todayEntry && !projection.trainedToday && Boolean(nextOpenEntry);
 
   // `recent` enthält offline den gecachten Stand — sonst fände ein Kaltstart
   // ohne Netz die laufende Session nie.
@@ -264,7 +294,17 @@ export default function Heute() {
 
   // Vorauswahl: offene Session (<24h) gewinnt, sonst nächster offener Tag der Woche
   useEffect(() => {
-    if (dayKey || !plan?.days?.length || !recent) return;
+    if (!isV2 || slot || !v2View || !recent) return;
+    const active = freshActiveSession();
+    const picked = pickSlot(v2View, active?.revision_group === v2View.revision_group ? active : null);
+    if (picked) {
+      setSlot(picked);
+      setDayKey(picked.day_key);
+    }
+  }, [isV2, v2View, recent, slot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (isV2 || dayKey || !plan?.days?.length || !recent) return;
     const active = freshActiveSession();
     if (active && plan.days.some((d) => d.key === active.day_key)) {
       setDayKey(active.day_key);
@@ -274,14 +314,29 @@ export default function Heute() {
   }, [plan, recent, dayKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!dayKey || !plan) return;
+    if (!dayKey || !plan || (isV2 && (!slot || !v2View))) return;
     let cancelled = false;
 
     async function load() {
       const active = freshActiveSession();
-      const resumed = active?.day_key === dayKey ? active : null;
+      const resumed = isV2
+        ? active?.scheduled_date === slot.date && active?.day_key === slot.day_key ? active : null
+        : active?.day_key === dayKey ? active : null;
       const replacedList = Array.isArray(resumed?.adaptations?.replaced) ? resumed.adaptations.replaced : [];
-      const extraIds = replacedList.map((r) => r.exercise?.id).filter(Boolean);
+      // v2: laufende Session aus ihrem Snapshot (auch offline), sonst Vorschau mit dem Nutzerstand.
+      const snapshot = isV2
+        ? resumed?.resolved ??
+          resolveSession(plan, {
+            scheduledDate: slot.date,
+            dayKey: slot.day_key,
+            mode: 'normal',
+            state: v2View.user_state,
+          })
+        : null;
+      const extraIds = [
+        ...replacedList.map((r) => r.exercise?.id),
+        ...(snapshot?.exercises ?? []).map((e) => e.id),
+      ].filter(Boolean);
       // Historie ist Anreicherung, keine Voraussetzung: offline der letzte
       // bekannte Stand des Tages, sonst ohne Vorbelegung weiter.
       let historyRes = null;
@@ -295,7 +350,7 @@ export default function Heute() {
       }
       // Offline geloggte, noch nicht gesendete Sätze gehören zur Session.
       const queued = resumed ? await getQueuedSets().catch(() => []) : [];
-      if (cancelled) return;
+      if (cancelled || (isV2 && !snapshot)) return;
       setHistoryRes(historyRes);
 
       setSessionId(resumed ? resumed.session_id : null);
@@ -307,12 +362,20 @@ export default function Heute() {
         resumedByExercise[log.exercise_id].push(log);
       }
 
-      const light = Boolean(resumed?.adaptations?.light);
+      const light = !isV2 && Boolean(resumed?.adaptations?.light);
       setLightMode(light);
+      if (isV2) {
+        setV2Snapshot(snapshot);
+        setV2Mode(snapshot?.mode ?? 'normal');
+        setV2Alternatives(null);
+        setRirByExercise(Object.fromEntries((resumed?.rpe ?? []).map((entry) => [entry.exercise_id, entry.rir])));
+        setIntervalProgress(Object.fromEntries((resumed?.interval_progress ?? []).map((p) => [p.exercise_id, p])));
+        clientRequestRef.current = null;
+      }
       setLightOffer(false);
       setReadinessHints(resumed?.readiness ? readinessAdaptations(resumed.readiness) : null);
 
-      const day = applyReplacements(plan.days.find((d) => d.key === dayKey), replacedList);
+      const day = applyReplacements(isV2 ? snapshotDay(snapshot) : plan.days.find((d) => d.key === dayKey), replacedList);
       const initial = {};
       for (const ex of day.exercises) {
         initial[ex.id] = buildRows(ex, targetSetsFor(historyRes, ex.id), resumedByExercise[ex.id], light);
@@ -331,16 +394,30 @@ export default function Heute() {
     return () => {
       cancelled = true;
     };
-  }, [dayKey, plan?.plan_id ?? null]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dayKey, plan?.plan_id ?? null, slot?.date, Boolean(v2View), reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Lazy: Session entsteht erst beim ersten Satz-Haken bzw. explizit über „Nochmal starten"
   function ensureSession() {
     if (sessionId) return Promise.resolve(sessionId);
     if (!sessionPromiseRef.current) {
+      // v2: Termin + Modus; der Server rechnet den Snapshot neu. Stabile
+      // client_request_id, damit ein Retry keine zweite Session anlegt.
+      clientRequestRef.current ??= `start-${newEventId()}`;
+      const body = isV2
+        ? {
+            plan_id: plan.plan_id,
+            scheduled_date: slot.date,
+            day_key: slot.day_key,
+            mode: v2Mode,
+            client_request_id: clientRequestRef.current,
+            alternatives: v2Alternatives ?? v2View?.user_state?.alternatives ?? [],
+          }
+        : { day_key: dayKey };
       sessionPromiseRef.current = api
-        .post('/sessions', { day_key: dayKey })
+        .post('/sessions', body)
         .then((res) => {
           setSessionId(res.session_id);
+          if (isV2 && res.resolved) setV2Snapshot(res.resolved);
           // Neu laden, damit der Offline-Cache die laufende Session kennt.
           queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
           return res.session_id;
@@ -361,6 +438,7 @@ export default function Heute() {
     if (!rows) return;
     let exercise =
       replaced.find((r) => r.exercise.id === focusExerciseId)?.exercise ??
+      v2Snapshot?.exercises.find((e) => e.id === focusExerciseId) ??
       plan?.days?.flatMap((d) => d.exercises ?? []).find((e) => e.id === focusExerciseId);
     if (!exercise) return;
     if (lightMode) exercise = lightenExercise(exercise);
@@ -375,7 +453,7 @@ export default function Heute() {
         [focusExerciseId]: prev[focusExerciseId].map((r, i) => (i === targetIndex ? { ...r, ...updates } : r)),
       }));
     }
-  }, [focusExerciseId, setsByExercise, plan, lightMode, replaced]);
+  }, [focusExerciseId, setsByExercise, plan, lightMode, replaced, v2Snapshot]);
 
   async function toggleSet(exercise, index) {
     const row = setsByExercise[exercise.id][index];
@@ -393,7 +471,7 @@ export default function Heute() {
       return; // Session-Start fehlgeschlagen — Haken bleibt unverändert
     }
 
-    if (nextLogged) await setSync.save(sid, rowPayload(exercise, row));
+    if (nextLogged) await setSync.save(sid, isV2 ? v2RowPayload(exercise, row) : rowPayload(exercise, row));
     else await setSync.remove(sid, setKey);
 
     setSetsByExercise((prev) => ({
@@ -403,7 +481,11 @@ export default function Heute() {
 
     if (nextLogged) {
       if (!sessionStartedAt) setSessionStartedAt(Date.now());
-      rest.start();
+      if (!isV2) rest.start();
+      else {
+        const seconds = restAfter(exercise, row.set_number, setsByExercise[exercise.id].length);
+        if (seconds) rest.start(seconds);
+      }
       setUndoStack((prev) => [...prev, { exerciseId: exercise.id, index }]);
     } else {
       const stillLogged = Object.entries(setsByExercise).some(([exId, rows]) =>
@@ -437,6 +519,12 @@ export default function Heute() {
     setFocusExerciseId(null);
     setReplaced([]);
     setSwapTarget(null);
+    queryClient.invalidateQueries({ queryKey: ['plan-schedule'] });
+    if (isV2) {
+      setReloadTick((n) => n + 1);
+      queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
+      return;
+    }
     // Rows zurück auf Planwerte — auch getauschte Übungen fallen damit weg.
     const dayPlan = plan?.days?.find((d) => d.key === dayKey);
     setSetsByExercise(
@@ -453,7 +541,8 @@ export default function Heute() {
     if (!sessionId) return;
     setSync.saveLater(sessionId, `${exercise.id}:${index}`, () => {
       const row = setsRef.current[exercise.id]?.[index];
-      return row?.logged ? rowPayload(exercise, row) : null;
+      if (!row?.logged) return null;
+      return isV2 ? v2RowPayload(exercise, row) : rowPayload(exercise, row);
     });
   }
 
@@ -544,7 +633,7 @@ export default function Heute() {
   async function undoLastSet() {
     const last = undoStack[undoStack.length - 1];
     if (!last || !plan) return;
-    let exercise = replacedExerciseById.get(last.exerciseId) ?? null;
+    let exercise = replacedExerciseById.get(last.exerciseId) ?? v2Snapshot?.exercises.find((e) => e.id === last.exerciseId) ?? null;
     for (const d of plan.days ?? []) {
       if (exercise) break;
       exercise = d.exercises?.find((e) => e.id === last.exerciseId);
@@ -572,9 +661,90 @@ export default function Heute() {
     }
   }
 
+  // v2: Modus bzw. geplante Variante vor dem ersten Satz ändern. Mit Session
+  // rechnet der Server neu (danach gesperrt), sonst die lokale Vorschau.
+  async function changeV2(next) {
+    const mode = next.mode ?? v2Mode;
+    const alternatives = next.alternatives ?? v2Alternatives ?? v2View?.user_state?.alternatives ?? [];
+    let snapshot;
+    if (sessionId) {
+      try {
+        snapshot = (await api.post(`/sessions/${sessionId}/resolve`, next)).resolved;
+      } catch {
+        setFinishError('Änderung nicht möglich — nach dem ersten Satz ist die Einheit festgelegt.');
+        return;
+      }
+    } else {
+      snapshot = resolveSession(plan, {
+        scheduledDate: slot.date,
+        dayKey: slot.day_key,
+        mode,
+        state: { ...v2View?.user_state, alternatives },
+      });
+    }
+    setFinishError(null);
+    setV2Mode(mode);
+    setV2Alternatives(alternatives);
+    setV2Snapshot(snapshot);
+    setLightOffer(false);
+    setSetsByExercise(
+      Object.fromEntries(
+        snapshot.exercises.map((ex) => [ex.id, buildRows(ex, targetSetsFor(historyRes, ex.id), null, false)])
+      )
+    );
+  }
+
+  // RIR 0–5 oder unbekannt (null). Endgültiger Wert mit stabiler event_id, offline in der Queue.
+  async function setRir(exercise, value) {
+    let sid;
+    try {
+      sid = await ensureSession();
+    } catch {
+      return;
+    }
+    setRirByExercise((prev) => ({ ...prev, [exercise.id]: value }));
+    await setSync.event(sid, 'rpe', { exercise_id: exercise.id, rpe: null, rir: value, event_id: `rir-${newEventId()}` });
+  }
+
+  async function reportInterval(exercise, progress) {
+    let sid;
+    try {
+      sid = await ensureSession();
+    } catch {
+      return;
+    }
+    const payload = {
+      exercise_id: exercise.id,
+      event_id: `iv-${sid}-${exercise.id}-${progress.seq}`,
+      seq: progress.seq,
+      status: progress.status,
+      segment: progress.segment,
+      round: progress.round,
+      remaining_s: progress.remaining_s,
+      ends_at: progress.ends_at,
+      elapsed_s: progress.elapsed_s,
+    };
+    setIntervalProgress((prev) => ({ ...prev, [exercise.id]: payload }));
+    await setSync.event(sid, 'interval', payload);
+  }
+
+  // Intervall beendet: tatsächliche Dauer als Satz loggen (zählt für die Einheit).
+  async function finishInterval(exercise, progress) {
+    const sid = await ensureSession().catch(() => null);
+    if (!sid || !progress.elapsed_s) return;
+    const row = { ...setsByExercise[exercise.id]?.[0], set_number: 1, duration: String(progress.elapsed_s) };
+    await setSync.save(sid, { ...v2RowPayload(exercise, row), duration_s: progress.elapsed_s });
+    setSetsByExercise((prev) => ({
+      ...prev,
+      [exercise.id]: (prev[exercise.id] ?? [row]).map((r, i) => (i === 0 ? { ...r, ...row, logged: true } : r)),
+    }));
+    if (!sessionStartedAt) setSessionStartedAt(Date.now());
+  }
+
   // Leichte Version an/aus: ungeloggte Rows werden neu aus dem (ggf. reduzierten) Plan
   // aufgebaut, geloggte Sätze bleiben unangetastet. Persistenz best effort.
   async function applyLightMode(next) {
+    if (isV2) return changeV2({ mode: next ? 'light' : 'normal' });
     setLightMode(next);
     setLightOffer(false);
     const dayPlan = applyReplacements(plan?.days?.find((d) => d.key === dayKey), replaced);
@@ -609,11 +779,12 @@ export default function Heute() {
       queryClient.invalidateQueries({ queryKey: ['sessions-range'] });
       queryClient.invalidateQueries({ queryKey: ['stats'] });
       queryClient.invalidateQueries({ queryKey: ['progression-proposals'] });
+      queryClient.invalidateQueries({ queryKey: ['plan-schedule'] });
 
       clearTimeout(noteSaveRef.current);
       rest.skip();
       clearResumeState();
-      const dayPlan = applyReplacements(plan?.days?.find((d) => d.key === dayKey), replaced);
+      const dayPlan = applyReplacements(isV2 ? snapshotDay(v2Snapshot) : plan?.days?.find((d) => d.key === dayKey), replaced);
       setCompletion({
         session_id: res.session_id,
         summary: res.summary,
@@ -706,7 +877,11 @@ export default function Heute() {
     return (
       <div className="wrap">
         <PageHeader title="Heute" />
-        <p style={{ color: 'var(--muted)' }}>Kein aktiver Plan. Bitte zuerst einen Plan einrichten.</p>
+        {schedule?.pending ? (
+          <PendingPlanCard pending={schedule.pending} />
+        ) : (
+          <p style={{ color: 'var(--muted)' }}>Kein aktiver Plan. Bitte zuerst einen Plan einrichten.</p>
+        )}
         <Link
           to="/plan"
           className="btn btn-primary"
@@ -734,7 +909,9 @@ export default function Heute() {
     );
   }
 
-  const planDayRaw = plan.days.find((d) => d.key === dayKey);
+  const planDayRaw = isV2 ? snapshotDay(v2Snapshot) : plan.days.find((d) => d.key === dayKey);
+  const v2Slot = isV2 && slot ? v2View?.week_slots.find((s) => s.date === slot.date && s.day_key === slot.day_key) : null;
+  const v2Locked = Boolean(sessionId) && Object.values(setsByExercise).some((rows) => rows.some((r) => r.logged));
   // Session-Tausche zuerst (Ersatz steht an der Stelle des Originals), dann ggf.
   // leichte Version — beides abgeleitet, der Plan selbst bleibt unangetastet.
   const planDay = applyReplacements(planDayRaw, replaced);
@@ -744,10 +921,10 @@ export default function Heute() {
   // Leichte Version: abgeleitete Übungsobjekte, damit Karten, Fokus-Ansicht und
   // Fortschrittszähler denselben reduzierten Plan sehen.
   const day = planDay && lightMode ? { ...planDay, exercises: planDay.exercises.map(lightenExercise) } : planDay;
-  const dayDoneAt = dayKey ? doneThisWeek.get(dayKey) : null;
-  const showRestartGate = Boolean(dayDoneAt) && !sessionId;
+  const dayDoneAt = isV2 ? null : dayKey ? doneThisWeek.get(dayKey) : null;
+  const showRestartGate = isV2 ? v2Slot?.status === 'done' && !sessionId : Boolean(dayDoneAt) && !sessionId;
 
-  const { main: mainExercises, cooldown: cooldownExercises } = splitPhases(day?.exercises ?? []);
+  const { main: mainExercises, cooldown: cooldownExercises } = (isV2 ? splitV2Phases : splitPhases)(day?.exercises ?? []);
   const bests = bestsByExerciseId(stats?.records);
   const deloadHint = deloadMessage(progression?.deload);
   const proposalCount = Math.min(progression?.proposals?.length ?? 0, 2);
@@ -774,13 +951,21 @@ export default function Heute() {
     if (ex.id === focusExerciseId) return 'current';
     return 'rest';
   });
-  const estimateLabel = formatEstimate(estimateWorkoutSeconds(mainExercises, cooldownExercises));
+  // v2: Planangabe statt Schätzung (Intervalle und Gehphasen kennt die Schätzung nicht).
+  const estimateLabel = isV2
+    ? v2Snapshot?.mode === 'short'
+      ? '15–20 min'
+      : formatMinutes(v2Snapshot?.day.minutes)
+    : formatEstimate(estimateWorkoutSeconds(mainExercises, cooldownExercises));
   const cta = buildCta();
 
   // Ein Zustand, eine Aktion: vor dem Training, laufende Session, alles
   // erledigt, Pausentag. Der Rest der Seite bleibt Kontext.
   function buildCta() {
     if (!day) return null;
+    if (showRestartGate && isV2) {
+      return { label: 'Termin erledigt', sublabel: 'Anderen Termin über den Titel wählen', variant: 'secondary', disabled: true, onClick: () => {} };
+    }
     if (showRestartGate) {
       return {
         label: 'Nochmal starten',
@@ -840,7 +1025,7 @@ export default function Heute() {
     setFocusExerciseId(nextOpenExercise.id);
   }
 
-  const canSwitch = orderedPlan.days.length > 1;
+  const canSwitch = isV2 ? (v2View?.week_slots.length ?? 0) > 1 : orderedPlan.days.length > 1;
 
   return (
     <div className="wrap">
@@ -863,12 +1048,12 @@ export default function Heute() {
               }}
             >
               <span style={{ display: 'flex', gap: 5 }} aria-hidden="true">
-                {orderedPlan.days.map((d, i) => {
+                {Array.from({ length: progress.total }, (_, i) => {
                   // Zähler, keine Position: Reihenfolge der erledigten Workouts ist egal.
                   const filled = i < progress.done;
                   return (
                     <span
-                      key={d.key}
+                      key={i}
                       style={{
                         width: 8,
                         height: 8,
@@ -887,6 +1072,20 @@ export default function Heute() {
           ) : null
         }
       />
+
+      {!isV2 && schedule?.pending && <PendingPlanCard pending={schedule.pending} />}
+      {isV2 && v2View && v2View.status !== 'running' && (
+        <Card style={{ marginBottom: 12 }}>
+          <div style={{ fontWeight: 700, fontSize: 22, lineHeight: 1.15, letterSpacing: '-0.02em' }}>
+            {v2View.status === 'before' ? `Start in ${v2View.days_until_start} ${v2View.days_until_start === 1 ? 'Tag' : 'Tagen'}` : 'Plan abgeschlossen'}
+          </div>
+          <div style={{ marginTop: 6, fontSize: 14, color: 'var(--muted)' }}>
+            {v2View.status === 'before'
+              ? `${v2View.name} beginnt am ${formatDay(v2View.start_date)}.`
+              : `${v2View.name}: ${v2View.slots.filter((s) => s.status === 'done').length} von ${v2View.slots.length} Terminen erledigt. Neuen Plan unter „Plan" anlegen.`}
+          </div>
+        </Card>
+      )}
 
       {isRestToday && !sessionId && (
         <Card style={{ marginBottom: 12 }}>
@@ -931,9 +1130,17 @@ export default function Heute() {
           {day.focus && <p style={{ margin: '6px 0 0', fontSize: 15, lineHeight: 1.45 }}>{day.focus}</p>}
           <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <span style={{ fontSize: 14, color: 'var(--muted)' }}>
-              {isRestToday && !sessionId
-                ? `Geplant: ${weekdayName(WEEKDAYS[nextOpenEntry.projectedIdx])}`
-                : `Heute, ${weekdayName(todayWeekday())}`}
+              {isV2 && v2Snapshot
+                ? [
+                    `Woche ${v2Snapshot.week}/${v2Snapshot.weeks}`,
+                    slot?.date === v2View?.today ? 'heute' : formatDay(v2Snapshot.scheduled_date),
+                    v2Snapshot.mode === 'short' ? '15–20 min' : formatMinutes(v2Snapshot.day.minutes),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : isRestToday && !sessionId
+                  ? `Geplant: ${weekdayName(WEEKDAYS[nextOpenEntry.projectedIdx])}`
+                  : `Heute, ${weekdayName(todayWeekday())}`}
             </span>
             {plan.music_url && (
               <a
@@ -961,6 +1168,16 @@ export default function Heute() {
               </a>
             )}
           </div>
+          {isV2 && v2Snapshot && !showRestartGate && (
+            <V2Options
+              mode={v2Mode}
+              locked={v2Locked}
+              offline={!isOnline && Boolean(sessionId)}
+              exercises={v2Snapshot.exercises}
+              plan={plan}
+              onChange={changeV2}
+            />
+          )}
           {(doneExerciseCount > 0 || sessionId) && (
             <div style={{ marginTop: 18, display: 'flex', gap: 12, alignItems: 'center' }}>
               {/* Ein Segment pro Übung, erledigte grün — wie die Leiste im Fokus. */}
@@ -1188,6 +1405,19 @@ export default function Heute() {
               const allLogged = isExerciseDone(rows);
               const prefillSets = historyRes?.prefill?.[ex.id];
               const compare = compareExercise(ex, rows, prefillSets);
+              if (isV2 && ex.interval_stage) {
+                return (
+                  <li key={`${ex.id}-${v2Snapshot?.mode}`}>
+                    <IntervalCard
+                      exercise={ex}
+                      initial={intervalProgress[ex.id] ?? null}
+                      disabled={focusDisabled}
+                      onProgress={(progress) => reportInterval(ex, progress)}
+                      onFinish={(progress) => finishInterval(ex, progress)}
+                    />
+                  </li>
+                );
+              }
               const fromName = replacedNames.get(ex.id);
               const subline = [fromName && `statt ${fromName}`, buildCardSubline(ex, rows, compare)]
                 .filter(Boolean)
@@ -1201,7 +1431,68 @@ export default function Heute() {
                     subline={subline}
                     onOpen={() => setFocusExerciseId(ex.id)}
                   />
-                  {allLogged && (
+                  {isV2 && ex.timed?.weight_kg != null && !allLogged && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px 12px 36px', fontSize: 13, color: 'var(--muted)' }}>
+                      Last je Hand
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.5"
+                        value={rows.find((r) => !r.logged)?.load_kg ?? ex.timed.weight_kg}
+                        onChange={(e) =>
+                          setSetsByExercise((prev) => ({
+                            ...prev,
+                            [ex.id]: prev[ex.id].map((r) => (r.logged ? r : { ...r, load_kg: e.target.value })),
+                          }))
+                        }
+                        style={{ width: 64, minHeight: 36, borderRadius: 10, border: 'none', padding: '0 8px', background: 'var(--bg)', boxShadow: 'var(--shadow-inset, inset 1px 1px 3px var(--neu-lo))', color: 'var(--text)', fontSize: 15 }}
+                      />
+                      kg
+                    </label>
+                  )}
+                  {isV2 && allLogged && ex.rir_target && (
+                    <div
+                      role="group"
+                      aria-label={`Reserve (RIR) für ${ex.name}`}
+                      style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 8px 14px 36px', flexWrap: 'wrap' }}
+                    >
+                      <span style={{ fontSize: 13, color: 'var(--muted)', marginRight: 4, width: '100%' }}>
+                        Wdh. im Tank? {rirLabel(ex.rir_target)}
+                      </span>
+                      {[...RIR_VALUES, null].map((value) => {
+                        const active = ex.id in rirByExercise && rirByExercise[ex.id] === value;
+                        return (
+                          <button
+                            key={value ?? 'unknown'}
+                            onClick={() => setRir(ex, value)}
+                            disabled={!sessionId}
+                            aria-pressed={active}
+                            aria-label={value == null ? 'Reserve unbekannt' : `Reserve ${value} Wiederholungen`}
+                            className="btn"
+                            style={{
+                              flex: '1 1 0',
+                              minWidth: 0,
+                              maxWidth: 44,
+                              aspectRatio: '1',
+                              padding: 0,
+                              borderRadius: '50%',
+                              border: 'none',
+                              background: active ? 'var(--primary)' : 'var(--bg)',
+                              boxShadow: RAISED_SM,
+                              color: active ? 'var(--on-primary)' : 'var(--text)',
+                              fontSize: 14,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {value ?? '?'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {!isV2 && allLogged && (
                     <div
                       role="group"
                       aria-label={`Anstrengung für ${ex.name}`}
@@ -1474,7 +1765,58 @@ export default function Heute() {
         <RestTimerBar timerState={rest.state} onSkip={rest.skip} onChange={rest.set} />
       )}
 
-      <Dialog open={switcherOpen} onClose={() => setSwitcherOpen(false)} title="Workout wechseln">
+      <Dialog open={switcherOpen && isV2} onClose={() => setSwitcherOpen(false)} title="Termin wählen">
+        <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
+          Vorziehen oder nachholen innerhalb dieser Woche. Der Kalender bleibt, wie er ist.
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {(v2View?.week_slots ?? []).map((s) => {
+            const selected = slot?.date === s.date && slot?.day_key === s.day_key;
+            const blocked = (Boolean(sessionId) && !selected) || (!isOnline && !selected);
+            return (
+              <button
+                key={`${s.date}-${s.day_key}`}
+                onClick={() => {
+                  setSlot({ date: s.date, day_key: s.day_key });
+                  setDayKey(s.day_key);
+                  setFocusExerciseId(null);
+                  setSwitcherOpen(false);
+                }}
+                disabled={blocked}
+                aria-current={selected ? 'true' : undefined}
+                className="btn"
+                style={{
+                  textAlign: 'left',
+                  background: 'var(--bg)',
+                  border: 'none',
+                  boxShadow: selected ? 'var(--shadow-selected)' : RAISED_SM,
+                  borderRadius: 16,
+                  padding: '12px 14px',
+                  minHeight: 44,
+                  opacity: blocked ? 0.5 : 1,
+                  color: 'var(--text)',
+                  cursor: blocked ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {s.status === 'done' && <Icon name="check" size={16} style={{ color: 'var(--primary)', strokeWidth: 2.4 }} />}
+                  <span style={{ fontWeight: 600, fontSize: 15, color: selected ? 'var(--primary)' : 'var(--text)' }}>{s.name}</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{formatDay(s.date)}</span>
+                </div>
+                <div style={{ marginTop: 4, fontSize: 13, color: 'var(--muted)' }}>
+                  {s.status === 'done'
+                    ? `Erledigt${s.mode && s.mode !== 'normal' ? ` (${V2_MODE_LABELS[s.mode].toLowerCase()})` : ''}`
+                    : s.status === 'active'
+                      ? 'Läuft'
+                      : [s.focus, formatMinutes(s.minutes)].filter(Boolean).join(' · ')}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </Dialog>
+
+      <Dialog open={switcherOpen && !isV2} onClose={() => setSwitcherOpen(false)} title="Workout wechseln">
         <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
           Ein anderes Workout vorziehen? Die Wochenplanung und der Kalender passen sich an.
         </p>
@@ -1606,6 +1948,87 @@ export default function Heute() {
           />
         </Suspense>
       )}
+    </div>
+  );
+}
+
+// Vorgemerkter Plan: alter Plan läuft bis zum Start weiter, kein Training vorab.
+function PendingPlanCard({ pending }) {
+  return (
+    <Card style={{ marginBottom: 12 }}>
+      <div style={{ fontWeight: 600, fontSize: 16 }}>{pending.name}</div>
+      <div style={{ marginTop: 4, fontSize: 14, color: 'var(--muted)' }}>
+        Startet am {formatDay(pending.start_date)}
+        {pending.days_until_start > 0 ? ` (in ${pending.days_until_start} ${pending.days_until_start === 1 ? 'Tag' : 'Tagen'})` : ''}.
+      </div>
+    </Card>
+  );
+}
+
+const CHIP = (active) => ({
+  minHeight: 40,
+  padding: '0 14px',
+  borderRadius: 999,
+  border: 'none',
+  background: active ? 'var(--primary)' : 'var(--bg)',
+  color: active ? 'var(--on-primary)' : 'var(--text)',
+  boxShadow: active ? 'none' : 'var(--shadow-raised)',
+  fontSize: 14,
+  fontWeight: 600,
+  cursor: 'pointer',
+});
+
+// Modus und geplante Varianten — nur vor dem ersten Satz änderbar, nie Auto-Start.
+function V2Options({ mode, locked, offline, exercises, plan, onChange }) {
+  const withAlternative = exercises.filter((e) => e.planned_alternative);
+  if (locked) {
+    return mode === 'normal' ? null : (
+      <div style={{ marginTop: 10, fontSize: 14, color: 'var(--muted)' }}>Modus: {V2_MODE_LABELS[mode]}</div>
+    );
+  }
+  const chosen = withAlternative.filter((e) => e.variant_of).map((e) => e.slot_id);
+  return (
+    <div style={{ marginTop: 14 }}>
+      <div role="group" aria-label="Modus" style={{ display: 'flex', gap: 8 }}>
+        {Object.entries(V2_MODE_LABELS).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={mode === key}
+            disabled={offline}
+            onClick={() => mode !== key && onChange({ mode: key })}
+            style={CHIP(mode === key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {mode === 'light' && (
+        <div style={{ marginTop: 6, fontSize: 13, color: 'var(--muted)' }}>−1 Satz, RIR 3–4, ohne harte Intervalle. Zählt als Termin.</div>
+      )}
+      {mode === 'short' && (
+        <div style={{ marginTop: 6, fontSize: 13, color: 'var(--muted)' }}>Kurzprogramm, 15–20 min. Zählt als Termin.</div>
+      )}
+      {mode !== 'short' &&
+        withAlternative.map((e) => {
+          const alt = plan.alternatives?.find((a) => a.id === e.planned_alternative);
+          const original = plan.days.flatMap((d) => d.exercises).find((x) => x.id === e.slot_id);
+          const on = Boolean(e.variant_of);
+          return (
+            <button
+              key={e.slot_id}
+              type="button"
+              aria-pressed={on}
+              disabled={offline}
+              onClick={() =>
+                onChange({ alternatives: on ? chosen.filter((id) => id !== e.slot_id) : [...chosen, e.slot_id] })
+              }
+              style={{ ...CHIP(on), marginTop: 10, fontWeight: 500 }}
+            >
+              {on ? `${e.name} statt ${original?.name ?? 'Original'}` : `Alternative: ${alt?.name ?? e.planned_alternative}`}
+            </button>
+          );
+        })}
     </div>
   );
 }

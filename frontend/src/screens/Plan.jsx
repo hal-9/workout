@@ -3,11 +3,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import { PLAN_TEMPLATES } from '../data/templates/index.js';
 import { clonePlan } from '../lib/planDefaults.js';
+import { formatPlanDate } from '../lib/planV2View.js';
 import PlanTemplatePicker from '../components/plan/PlanTemplatePicker.jsx';
 import PlanEditor from '../components/plan/PlanEditor.jsx';
 import PlanWizard from '../components/plan/PlanWizard.jsx';
 import PlanOverview from '../components/plan/PlanOverview.jsx';
 import PlanAdvancedImport from '../components/plan/PlanAdvancedImport.jsx';
+import PlanPendingCard from '../components/plan/PlanPendingCard.jsx';
 import '../styles/plan.css';
 
 const MODES = {
@@ -24,10 +26,19 @@ export default function Plan() {
     queryFn: () => api.get('/plan'),
     retry: false,
   });
+  // Vorgemerkter v2-Plan (startet später) — auch wenn GET /plan 404 liefert.
+  const { data: schedule } = useQuery({
+    queryKey: ['plan', 'schedule'],
+    queryFn: () => api.get('/plan/schedule'),
+    retry: false,
+  });
+  const pending = schedule?.pending ?? null;
 
   const [mode, setMode] = useState(null);
   const [editorPlan, setEditorPlan] = useState(null);
   const [isEditingExisting, setIsEditingExisting] = useState(false);
+  // v2-Bearbeitung: { planId, state } — gespeichert wird als neue Revision.
+  const [editTarget, setEditTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const [successMessage, setSuccessMessage] = useState(null);
@@ -35,15 +46,42 @@ export default function Plan() {
   const hasActivePlan = Boolean(plan);
   const activeMode = mode ?? (hasActivePlan ? MODES.overview : MODES.wizard);
 
+  // POST /plan; ist schon ein Plan vorgemerkt (409), nach Rückfrage ersetzen.
+  // null = Nutzer hat abgebrochen.
+  const postPlan = async (planPayload, query = '') => {
+    try {
+      return await api.post(`/plan${query}`, planPayload);
+    } catch (err) {
+      const other = err.status === 409 ? err.data?.pending : null;
+      if (!other) throw err;
+      const confirmed = window.confirm(
+        `Vorgemerkten Plan ersetzen?\n„${other.name}“ (Start ${formatPlanDate(other.start_date)}) wird verworfen.`
+      );
+      if (!confirmed) return null;
+      return api.post(`/plan${query ? `${query}&` : '?'}replace=1`, planPayload);
+    }
+  };
+
+  const resultMessage = (result, planPayload, fallback) => {
+    if (result.unchanged || result.idempotent) return 'Keine Änderungen — der Plan ist unverändert.';
+    if (result.state === 'pending') {
+      return `Plan vorgemerkt — startet am ${formatPlanDate(planPayload.start_date)}. Bis dahin bleibt dein bisheriger Plan aktiv.`;
+    }
+    return fallback;
+  };
+
   const handleSavePlan = async (planPayload) => {
     setSaving(true);
     setSuccessMessage(null);
     try {
-      await api.post('/plan', planPayload);
-      setSuccessMessage('Plan erfolgreich gespeichert.');
+      const query = planPayload.schema_version === 2 && editTarget ? `?revision_of=${editTarget.planId}` : '';
+      const result = await postPlan(planPayload, query);
+      if (!result) return;
+      setSuccessMessage(resultMessage(result, planPayload, 'Plan erfolgreich gespeichert.'));
       setMode(MODES.overview);
       setEditorPlan(null);
       setIsEditingExisting(false);
+      setEditTarget(null);
       await queryClient.invalidateQueries({ queryKey: ['plan'] });
     } finally {
       setSaving(false);
@@ -54,27 +92,43 @@ export default function Plan() {
     setImporting(true);
     setSuccessMessage(null);
     try {
-      await api.post('/plan', planPayload);
-      setSuccessMessage('Plan erfolgreich importiert.');
+      const result = await postPlan(planPayload);
+      if (!result) return false;
+      setSuccessMessage(resultMessage(result, planPayload, 'Plan erfolgreich importiert.'));
       setMode(MODES.overview);
       await queryClient.invalidateQueries({ queryKey: ['plan'] });
+      return true;
     } finally {
       setImporting(false);
     }
   };
 
-  const handleStartEdit = () => {
-    if (!plan) return;
-    setEditorPlan(clonePlan(plan));
+  const openEditor = (target, planId, state) => {
+    setEditorPlan(planId ? { ...clonePlan(target), plan_id: planId } : clonePlan(target));
+    setEditTarget(target.schema_version === 2 ? { planId, state } : null);
     setIsEditingExisting(true);
     setMode(MODES.editor);
     setSuccessMessage(null);
+  };
+
+  const handleStartEdit = () => {
+    if (!plan) return;
+    openEditor(plan, plan.plan_id, 'active');
+  };
+
+  const handleEditPending = () => openEditor(pending.plan, pending.plan_id, 'pending');
+
+  const handleDeletePending = async () => {
+    await api.delete('/plan/pending');
+    setSuccessMessage('Vormerkung gelöscht.');
+    await queryClient.invalidateQueries({ queryKey: ['plan'] });
   };
 
   const handleStartNew = () => {
     setMode(MODES.wizard);
     setEditorPlan(null);
     setIsEditingExisting(false);
+    setEditTarget(null);
     setSuccessMessage(null);
   };
 
@@ -87,12 +141,14 @@ export default function Plan() {
   const handleCancelEditor = () => {
     setEditorPlan(null);
     setIsEditingExisting(false);
+    setEditTarget(null);
     setMode(hasActivePlan ? MODES.overview : MODES.wizard);
   };
 
   const handleRefineInEditor = (planPayload) => {
     setEditorPlan(planPayload);
     setIsEditingExisting(false);
+    setEditTarget(null);
     setMode(MODES.editor);
   };
 
@@ -125,9 +181,18 @@ export default function Plan() {
         </div>
       )}
 
+      {pending && (activeMode === MODES.overview || activeMode === MODES.wizard) && (
+        <PlanPendingCard
+          pending={pending}
+          hasActivePlan={hasActivePlan}
+          onEdit={handleEditPending}
+          onDelete={handleDeletePending}
+        />
+      )}
+
       {activeMode === MODES.wizard && (
         <>
-          {!hasActivePlan && (
+          {!hasActivePlan && !pending && (
             <p style={{ color: 'var(--muted)', fontSize: 15, margin: '0 0 16px' }}>Noch kein aktiver Plan — bau dir in ein paar Schritten einen.</p>
           )}
           <PlanWizard
@@ -153,6 +218,7 @@ export default function Plan() {
           initialPlan={editorPlan}
           hasActivePlan={hasActivePlan}
           isEditingExisting={isEditingExisting}
+          scheduleLocked={editTarget?.state === 'active'}
           onSave={handleSavePlan}
           onCancel={handleCancelEditor}
           saving={saving}

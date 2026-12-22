@@ -6,6 +6,10 @@ import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { CacheFirst, NetworkOnly } from 'workbox-strategies';
 
+// Versionsmarke: Plan-v2-Client. Neuer SW-Inhalt erzwingt das Update; alte
+// Clients ohne X-Plan-Schema blockiert der Server bei v2-Plänen (409).
+self.SW_VERSION = 'plan-v2-1';
+
 self.skipWaiting();
 clientsClaim();
 

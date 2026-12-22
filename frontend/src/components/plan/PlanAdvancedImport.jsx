@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
-import { planSchema } from 'shared';
+import { localDateOf, parsePlan } from 'shared';
+import { formatPlanDate, planV2Summary } from '../../lib/planV2View.js';
 import { formatZodDetails } from '../../lib/planValidation.js';
+import { WEEKDAY_LABELS } from '../../lib/schedule.js';
 import PlanPromptExport from './PlanPromptExport.jsx';
 import Button from '../ui/Button.jsx';
 import Icon from '../ui/Icon.jsx';
@@ -26,6 +28,28 @@ function parseImportText(text) {
   }
 }
 
+// Kompakte v2-Vorschau: Zeitraum, Tage, Termine, Geräte.
+function V2Preview({ summary }) {
+  const kg = summary.dumbbells_kg.map((v) => v.toLocaleString('de-DE')).join(' / ');
+  return (
+    <div>
+      <div>
+        Vorschau: <strong>{summary.name}</strong>
+      </div>
+      <div style={{ color: 'var(--text)', marginTop: 4 }}>
+        {formatPlanDate(summary.start_date)} – {formatPlanDate(summary.end_date)} · {summary.weeks} Wochen
+      </div>
+      <div style={{ color: 'var(--text)' }}>
+        {summary.days.length} Tage: {summary.days.map((d) => `${WEEKDAY_LABELS[d.weekday]} ${d.name}`).join(' · ')}
+      </div>
+      <div style={{ color: 'var(--text)' }}>{summary.slots} Termine</div>
+      <div style={{ color: 'var(--muted)', marginTop: 4 }}>
+        Geräte: {summary.equipment.join(', ')} · Hanteln: {kg} kg
+      </div>
+    </div>
+  );
+}
+
 export default function PlanAdvancedImport({ hasActivePlan, onImport, importing }) {
   const [open, setOpen] = useState(false);
   const [importText, setImportText] = useState('');
@@ -35,15 +59,15 @@ export default function PlanAdvancedImport({ hasActivePlan, onImport, importing 
     if (!importText.trim()) return null;
     const parsed = parseImportText(importText);
     if (!parsed.ok) return { error: parsed.error };
-    if (parsed.data?.schema_version !== 1) {
-      return { error: 'Nicht unterstützte Schema-Version — bitte schema_version: 1 verwenden.' };
-    }
-    const result = planSchema.safeParse(parsed.data);
+    const result = parsePlan(parsed.data);
     if (!result.success) {
       return {
         error: 'Validierung fehlgeschlagen',
-        details: formatZodDetails(result.error.issues),
+        details: formatZodDetails(result.issues),
       };
+    }
+    if (result.version === 2) {
+      return { summary: planV2Summary(result.data), data: result.data };
     }
     return {
       name: result.data.name,
@@ -76,7 +100,10 @@ export default function PlanAdvancedImport({ hasActivePlan, onImport, importing 
       return;
     }
 
-    if (hasActivePlan) {
+    // Ein v2-Plan mit späterem Start wird nur vorgemerkt — der aktuelle bleibt.
+    const startsLater =
+      preview.data.schema_version === 2 && preview.data.start_date > localDateOf(new Date(), preview.data.timezone);
+    if (hasActivePlan && !startsLater) {
       const confirmed = window.confirm(
         'Aktuellen Plan ersetzen? Dein Trainingsverlauf bleibt erhalten.'
       );
@@ -84,11 +111,11 @@ export default function PlanAdvancedImport({ hasActivePlan, onImport, importing 
     }
 
     try {
-      await onImport(preview.data);
-      setImportText('');
+      const imported = await onImport(preview.data);
+      if (imported) setImportText('');
     } catch (err) {
       setImportError({
-        error: err.message === 'validation failed' ? 'Validierung fehlgeschlagen' : err.message,
+        error: err.message === 'validation failed' ? 'Validierung fehlgeschlagen' : err.data?.message ?? err.message,
         details: formatZodDetails(err.details),
       });
     }
@@ -194,6 +221,8 @@ export default function PlanAdvancedImport({ hasActivePlan, onImport, importing 
                     </ul>
                   )}
                 </>
+              ) : preview.summary ? (
+                <V2Preview summary={preview.summary} />
               ) : (
                 <div>
                   Vorschau: <strong>{preview.name}</strong> — {preview.days} Tage, {preview.exercises}{' '}
