@@ -38,7 +38,7 @@ function Toggle({ on, label, detail, onChange, disabled }) {
   );
 }
 
-function Connections() {
+function Connections({ canAdd }) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [metrics, setMetrics] = useState(['energy_kcal', 'protein_g', 'weight_kg', 'steps', 'sleep_min']);
@@ -118,7 +118,7 @@ function Connections() {
           <Button fullWidth disabled={!metrics.length || create.isPending} onClick={() => create.mutate()}>Zugang erstellen</Button>
         </div>
       ) : (
-        !created && <Button variant="secondary" fullWidth onClick={() => setAdding(true)}>Verbindung hinzufügen</Button>
+        canAdd && !created && <Button variant="secondary" fullWidth onClick={() => setAdding(true)}>Verbindung hinzufügen</Button>
       )}
       <Toggle
         on={!settings?.disabled_sources.includes('apple_health')}
@@ -151,7 +151,7 @@ export default function PrivacyDialog({ onClose }) {
   return (
     <Dialog open onClose={onClose} title="Gesundheit und KI">
       <p style={muted}>Alles hier ist freiwillig und nur für dich. Freunde sehen davon nichts.</p>
-      {features.health_import && <Connections />}
+      <Connections canAdd={features.health_import} />
       <h3 style={heading}>KI</h3>
       {consents && CONSENTS.map(([scope, label, detail]) => (
         <Toggle key={scope} on={consents[scope]} label={label} detail={detail} disabled={save.isPending} onChange={(on) => save.mutate({ [scope]: on })} />
