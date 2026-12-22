@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../auth.js';
 import { activePlan } from '../sessionExercises.js';
+import { healthExport } from '../health.js';
 
 function getActivePlan(db, userId) {
   const active = activePlan(db, userId);
@@ -9,6 +10,22 @@ function getActivePlan(db, userId) {
   // v2 wird als reiner Plan exportiert (wieder importierbar), v1 unverändert.
   if (plan.schema_version === 2) return plan;
   return { ...fields, ...plan };
+}
+
+// Weitere eigene Daten, mit expliziten Spalten. Nie Zugänge oder Digests.
+const PRIVATE_TABLES = {
+  plan_pauses: 'revision_group, from_date, to_date, reason, created_at',
+  exercise_notes: 'scope, exercise_id, location, note, updated_at',
+  exercise_priorities: 'revision_group, slot_id, priority',
+};
+
+function privateTables(db, userId) {
+  return Object.fromEntries(
+    Object.entries(PRIVATE_TABLES).map(([table, columns]) => [
+      table,
+      db.prepare(`SELECT ${columns} FROM ${table} WHERE user_id = ?`).all(userId),
+    ])
+  );
 }
 
 export function exportRouter(db) {
@@ -65,6 +82,8 @@ export function exportRouter(db) {
       exercise_rpe: rpeRows,
       max_tests: maxTests,
       measurements,
+      health: healthExport(db, userId),
+      ...privateTables(db, userId),
     });
   });
 

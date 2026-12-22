@@ -10,6 +10,7 @@ import {
   hashToken,
   SESSION_COOKIE,
 } from '../auth.js';
+import { featureFlags } from '../features.js';
 import {
   registerSchema,
   normalizeEmail,
@@ -130,6 +131,11 @@ export function authRouter(db) {
 
   router.get('/me', requireAuth(db), (req, res) => {
     res.json(publicUser(db, req.user.id));
+  });
+
+  // Serverseitige Schalter: das Frontend blendet abgeschaltete Integrationen aus.
+  router.get('/features', requireAuth(db), (_req, res) => {
+    res.json(featureFlags());
   });
 
   router.post('/me/onboarded', requireAuth(db), (req, res) => {
