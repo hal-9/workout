@@ -1,3 +1,4 @@
+import { applyBudget } from 'shared/sessionFit';
 import { plannedSetCount } from './setRows.js';
 import { rebuildOpenRows, rowPayload } from './workoutRows.js';
 
@@ -124,3 +125,11 @@ export function fitRows(exercise, prefill, previous = []) {
     .filter((r) => r.logged || r.set_number <= planned)
     .map((r) => kept.get(r.set_number) ?? r);
 }
+
+// Tag aus dem Snapshot, um ein Zeitbudget gekürzt.
+export function budgetDay(snapshot, budget) {
+  const day = snapshotDay(snapshot);
+  return day && budget ? { ...day, exercises: applyBudget(day.exercises, budget) } : day;
+}
+
+export const newEventId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

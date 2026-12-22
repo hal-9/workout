@@ -231,3 +231,37 @@ test('Abmelden räumt private Ansichten weg', async ({ page }) => {
   await expect(page).toHaveURL(/login/);
   expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('lilief-cache:')))).toEqual([]);
 });
+
+test('v1: Rückgängig, Übung tauschen und zurück, Session verwerfen', async ({ page }) => {
+  await login(page, await newUser(page));
+  await setNow(page, new Date().toISOString());
+  await api(page).post('/plan', v1Plan());
+  await page.goto('/heute');
+  const list = page.getByRole('list', { name: 'Übungen' });
+  const active = async () => (await api(page).get('/sessions/recent')).active;
+  await row(page, /Liegestütze/).click();
+  await page.getByRole('button', { name: /Satz geschafft/ }).click();
+  await page.getByRole('button', { name: 'Fokus schließen' }).click();
+  await expect.poll(async () => (await active())?.set_logs.length).toBe(1);
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await expect.poll(async () => (await active())?.set_logs.length).toBe(0);
+
+  await row(page, /Liegestütze/).click();
+  await page.getByRole('button', { name: 'Übung tauschen' }).click();
+  await page.getByRole('dialog').last().locator('li button, button[data-pick]').first().click();
+  await expect.poll(async () => (await active())?.adaptations?.replaced?.length).toBe(1);
+  await page.getByRole('button', { name: 'Fokus schließen' }).click();
+  await expect(list).toContainText('statt Liegestütze');
+
+  await list.getByRole('button').first().click();
+  await page.getByRole('button', { name: 'Übung tauschen' }).click();
+  await page.getByRole('button', { name: /Original/ }).click();
+  await expect.poll(async () => (await active())?.adaptations?.replaced).toEqual([]);
+  await page.getByRole('button', { name: 'Fokus schließen' }).click();
+  await expect(list).not.toContainText('statt Liegestütze');
+
+  await page.getByRole('button', { name: 'Session verwerfen' }).click();
+  await page.getByRole('button', { name: 'Wirklich verwerfen?' }).click();
+  await expect(page.getByRole('button', { name: /Workout starten/ })).toBeVisible();
+  expect(await active()).toBeNull();
+});

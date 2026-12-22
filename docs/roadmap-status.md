@@ -7,8 +7,8 @@ Basis `3f13b4d`, Zweig `feature/lilief-roadmap` (nur lokal, nicht gepusht, nicht
 
 ## Prüfungen
 
-Frischer Klon, `npm ci`, Node 22.17.1. Danach wurden aus `Heute.jsx` noch zwei Komponenten herausgelöst; Frontend, Lint und
-Browser-Tests liefen danach erneut (Node 24).
+Frischer Klon, `npm ci`, Node 22.17.1. Danach wurde `Heute.jsx` in Komponenten und Hooks (`lib/heute/`) aufgeteilt;
+alle Prüfungen liefen danach erneut (Node 24).
 
 | Befehl | Ergebnis |
 |---|---|
@@ -16,7 +16,7 @@ Browser-Tests liefen danach erneut (Node 24).
 | `npm test -w frontend` | 168 bestanden (Ausgangsstand 148) |
 | `npm run lint -w frontend` | keine Fehler, Warnungen |
 | `npm run build -w frontend` | erfolgreich |
-| `npm run test:e2e -w frontend` | 24 bestanden: 22 Chromium, 2 WebKit-Emulation |
+| `npm run test:e2e -w frontend` | 25 bestanden: 23 Chromium, 2 WebKit-Emulation |
 | `git diff --check` | sauber |
 
 Baseline: Tests waren grün. Die ungenutzte Variable `y` in `progressionView.js` und die meisten Fast-Refresh-Warnungen gab es
@@ -32,7 +32,7 @@ Browser-Tests einmalig vorbereiten: `npx playwright install chromium webkit`.
 |---|---|---|---|---|
 | P1.1 Abschluss sichern | umgesetzt, getestet | `frontend/src/offlineQueue.js` | `offlineQueue.finish.test.js`, `e2e/training.spec.js` | iPhone im Funkloch |
 | P1.2 Eine Terminlogik | umgesetzt, getestet | `backend/src/planV2Sessions.js`, `frontend/src/lib/usePlanSchedule.js` | `pausesAndSlots.test.js`, `scheduleViews.test.jsx` | – |
-| P1.3 Heute, Notizen, Restzeit | umgesetzt, getestet; Aufteilung von `Heute.jsx` nur teilweise | `components/heute/*`, `shared/sessionFit.js`, `routes/exerciseNotes.js` | `sessionFit.test.js`, `budgetAndNotes.test.js`, e2e | siehe Restpunkte |
+| P1.3 Heute, Notizen, Restzeit | umgesetzt, getestet | `lib/heute/*`, `components/heute/*`, `shared/sessionFit.js`, `routes/exerciseNotes.js` | `sessionFit.test.js`, `budgetAndNotes.test.js`, e2e | – |
 | P1.4 Pausen, Rückkehr | umgesetzt, getestet | `backend/src/planPauses.js`, `PauseDialog.jsx` | `pausesAndSlots.test.js`, e2e | – |
 | P2.1 Private Tageswerte | umgesetzt, getestet | `shared/healthMetrics.js`, `backend/src/health.js` | `health.test.js` | – |
 | P2.2 Import mit Schreibzugang | umgesetzt, getestet | `routes/health.js`, `PrivacyDialog.jsx` | `health.test.js`, `ownership.test.js`, e2e | – |
@@ -67,7 +67,6 @@ v1/v2-Datenbank (alte Zeilen unverändert) und den zweiten Start.
 
 ## Restpunkte
 
-- `Heute.jsx` ist mit 1873 Zeilen weiter groß. Dialoge, Übungsliste, Cooldown, Notiz und Modi sind ausgelagert. Zustand und Vorschau liegen noch zusammen; eine Trennung in Hooks steht aus.
 - Der Datenexport enthält wie bisher nicht: Trainingsvorschläge-Status, Laufstufen, gesperrte Gewichte. Verbindungen und Challenge-Zahlen sind bewusst nicht enthalten.
 - Der JS-/Offline-Paketumfang beträgt rund 2,4 MB.
 

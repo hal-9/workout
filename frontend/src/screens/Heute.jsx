@@ -1,42 +1,24 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Suspense, lazy, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
-import { QUEUE_FINISHED_EVENT, createSetSync, getQueuedSets, mergeQueuedSets } from '../offlineQueue.js';
-import { parseUtc, mondayStart } from '../lib/dates.js';
 import { compareExercise } from '../lib/exerciseCompare.js';
 import { splitPhases } from '../lib/cooldown.js';
 import { bestsByExerciseId } from '../lib/records.js';
-import { summarizeSession } from '../lib/completion.js';
 import { deloadMessage } from '../lib/progressionView.js';
 import ExerciseDetailSheet from '../components/ExerciseDetailSheet.jsx';
 import MuscleModal from '../components/MuscleModal.jsx';
-import { WEEKDAYS, WEEKDAY_LABELS, doneInWeek, projectWeek, weekProgress, todayWeekday } from '../lib/schedule.js';
+import { WEEKDAYS, WEEKDAY_LABELS, todayWeekday } from '../lib/schedule.js';
 import { estimateWorkoutSeconds, formatEstimate } from '../lib/workoutEstimate.js';
-import { cacheGet, cacheSet, cachedFallback, isOfflineError } from '../lib/offlineCache.js';
-import { clearResumeState, loadResumeState, saveResumeState } from '../lib/workoutResume.js';
-import { applyWeekOrder, clearWeekOrder, swapWorkout } from '../lib/weekOrder.js';
+import { clearWeekOrder, swapWorkout } from '../lib/weekOrder.js';
 import { lightenExercise } from '../lib/lightMode.js';
-import {
-  activeIndex,
-  addRow,
-  buildRows,
-  editRow,
-  isExerciseDone,
-  missingTargets,
-  rebuildOpenRows,
-  removeOpenRow,
-  rowPayload,
-  setLogged,
-  workoutProgress,
-} from '../lib/workoutRows.js';
+import { isExerciseDone, workoutProgress } from '../lib/workoutRows.js';
 import { bodyweightAt, isBandAssisted } from 'shared/bandAssist';
 import ExerciseFocus from '../components/ExerciseFocus.jsx';
-import { applyReplacements, buildReplacement } from '../lib/exerciseSwap.js';
+import { applyReplacements } from '../lib/exerciseSwap.js';
 import ElapsedTimer from '../components/ElapsedTimer.jsx';
 import RestTimerBar from '../components/RestTimerBar.jsx';
-import { readinessAdaptations } from '../lib/readiness.js';
-import { recoveryOffer, sleepContext } from 'shared/recovery';
+import { sleepContext } from 'shared/recovery';
 import { addDays } from 'shared';
 import HealthCard from '../components/HealthCard.jsx';
 import { useFeatures, useHealthDays } from '../lib/health.js';
@@ -48,13 +30,18 @@ import Card from '../components/ui/Card.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import '../styles/heute.css';
 import LoadingScreen from '../components/ui/LoadingScreen.jsx';
-import { usePlanSchedule } from '../lib/usePlanSchedule.js';
+import { useExerciseFocus } from '../lib/heute/useExerciseFocus.js';
+import { useFinishWorkout } from '../lib/heute/useFinishWorkout.js';
+import { useSessionAdaptations } from '../lib/heute/useSessionAdaptations.js';
+import { useSetLogging } from '../lib/heute/useSetLogging.js';
+import { useSetSync } from '../lib/heute/useSetSync.js';
+import { useTodayPlan } from '../lib/heute/useTodayPlan.js';
+import { useTodaySession } from '../lib/heute/useTodaySession.js';
 import { useOnline } from '../lib/useOnline.js';
 import { useRestTimer } from '../lib/useRestTimer.js';
-import { resolveSession } from 'shared';
-import { applyBudget, estimateMinutes } from 'shared/sessionFit';
+import { estimateMinutes } from 'shared/sessionFit';
 import { noteFor, useExerciseNotes } from '../lib/exerciseNotes.js';
-import { fitRows, formatDay, formatMinutes, formatSpan, pickSlot, restAfter, snapshotDay, splitV2Phases, v2RowPayload } from '../lib/planV2Today.js';
+import { budgetDay, formatDay, formatMinutes, formatSpan, splitV2Phases } from '../lib/planV2Today.js';
 import CooldownList from '../components/heute/CooldownList.jsx';
 import PendingPlanCard from '../components/heute/PendingPlanCard.jsx';
 import SessionNote from '../components/heute/SessionNote.jsx';
@@ -63,14 +50,6 @@ import SlotDialog from '../components/heute/SlotDialog.jsx';
 import ExerciseList from '../components/heute/ExerciseList.jsx';
 import WorkoutDialog from '../components/heute/WorkoutDialog.jsx';
 import V2Options from '../components/heute/V2Options.jsx';
-
-const newEventId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-
-// Vorgabe fürs Workout aus /history: `targets` (letztes Mal, ggf. mit
-// übernommenem Plan-Schritt), ältere Server liefern nur `prefill`.
-function targetSetsFor(historyRes, exerciseId) {
-  return historyRes?.targets?.[exerciseId] ?? historyRes?.prefill?.[exerciseId];
-}
 
 // Winzige Punkte brauchen einen kleineren Schatten als --shadow-raised.
 const DOT_RAISED = '-1px -1px 2px var(--neu-hi), 1px 1px 2px var(--neu-lo)';
@@ -103,41 +82,13 @@ function ReadinessWithSleep({ today, ...props }) {
   return <ReadinessDialog open {...props} sleep={data ? sleepContext(data.days, day) : null} />;
 }
 
-// Tag aus dem Snapshot, um ein Zeitbudget gekürzt.
-function budgetDay(snapshot, budget) {
-  const day = snapshotDay(snapshot);
-  return day && budget ? { ...day, exercises: applyBudget(day.exercises, budget) } : day;
-}
-
 export default function Heute() {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const planQuery = useQuery({ queryKey: ['plan'], queryFn: () => api.get('/plan'), retry: false });
-  const recentQuery = useQuery({
-    queryKey: ['sessions-recent'],
-    queryFn: () => api.get('/sessions/recent'),
-  });
-
-  useEffect(() => {
-    if (planQuery.data) cacheSet('plan', planQuery.data);
-  }, [planQuery.data]);
-  useEffect(() => {
-    if (recentQuery.data) cacheSet('sessions-recent', recentQuery.data);
-  }, [recentQuery.data]);
-
-  // Ohne Netz zählt der letzte bekannte Stand — ein 404/500 vom Server nicht.
-  const cachedPlan = cachedFallback(planQuery, 'plan');
-  const cachedRecent = cachedFallback(recentQuery, 'sessions-recent');
-  const plan = planQuery.data ?? cachedPlan;
-  const recent = recentQuery.data ?? cachedRecent;
-  // v2: Termine, Woche und Nutzerstand (Laufstufe, Varianten) kommen vom Server.
-  const isV2 = plan?.schema_version === 2;
-  const { schedule } = usePlanSchedule();
-  const v2View = isV2 ? schedule?.active ?? null : null;
-  const planLoading = planQuery.isLoading && !cachedPlan;
-  // 404 heißt „noch kein Plan“ (oder nur vorgemerkt), kein Ladefehler.
-  const planError = planQuery.isError && !cachedPlan && planQuery.error.status !== 404;
-  const refetchPlan = planQuery.refetch;
+  const today = useTodayPlan();
+  const {
+    plan, isV2, schedule, v2View, planLoading, planError, refetchPlan,
+    doneThisWeek, orderedPlan, nextDayKey, projectionByKey, progress, nextOpenEntry, isRestToday,
+  } = today;
   // Bestwerte vor dieser Session — für die Rekord-Vorschau in der Übungskarte.
   const { data: stats } = useQuery({ queryKey: ['stats'], queryFn: () => api.get('/stats'), retry: false });
   // Körpergewicht für die effektive Last bei Band-Übungen (Fokus-Ansicht).
@@ -161,504 +112,39 @@ export default function Heute() {
     queryFn: () => api.get('/wrapped/latest'),
     retry: false,
   });
-  const [wrappedOpen, setWrappedOpen] = useState(false);
-  const [proposalsOpen, setProposalsOpen] = useState(false);
-
-  const [dayKey, setDayKey] = useState(null);
-  // v2: gewählter Termin, Modus vor dem Start, Varianten und der Snapshot, aus dem die Rows stammen.
-  const [slot, setSlot] = useState(null);
-  const [v2Mode, setV2Mode] = useState('normal');
-  const [v2Alternatives, setV2Alternatives] = useState(null);
-  const [v2Snapshot, setV2Snapshot] = useState(null);
-  // Zeitbudget: { minutes, removed, sets } — vor dem Start lokal, danach in der Session.
-  const [v2Budget, setV2Budget] = useState(null);
-  const [budgetOpen, setBudgetOpen] = useState(false);
-  // Heute übersprungene Übungen (Schmerz, Gerät belegt) — nur diese Session.
-  const [skipped, setSkipped] = useState([]);
-  const [nextBlockOpen, setNextBlockOpen] = useState(false);
   const { notes } = useExerciseNotes(v2View?.revision_group ?? null);
-  const [rirByExercise, setRirByExercise] = useState({});
-  const [intervalProgress, setIntervalProgress] = useState({});
-  const [reloadTick, setReloadTick] = useState(0);
-  const clientRequestRef = useRef(null);
-  const [sessionId, setSessionId] = useState(null);
-  const sessionPromiseRef = useRef(null);
-  const [setsByExercise, setSetsByExercise] = useState({});
-  const [historyRes, setHistoryRes] = useState(null);
-  const [sessionStartedAt, setSessionStartedAt] = useState(null);
   const isOnline = useOnline();
   const features = useFeatures();
   const rest = useRestTimer();
-  const [focusExerciseId, setFocusExerciseId] = useState(null);
-  const resumeAppliedRef = useRef(false);
 
-  // App mitten im Workout geschlossen: Fokus-Übung und laufende Pause kommen
-  // zurück, sobald die Session wieder bekannt ist.
-  useEffect(() => {
-    if (!sessionId || resumeAppliedRef.current) return;
-    resumeAppliedRef.current = true;
-    const saved = loadResumeState(sessionId);
-    if (!saved) return;
-    if (saved.rest) rest.set(saved.rest);
-    if (saved.focusExerciseId) setFocusExerciseId(saved.focusExerciseId);
-  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setSync = useSetSync();
+  const session = useTodaySession(today);
+  const {
+    dayKey, setDayKey, slot, setSlot, v2Mode, v2Snapshot, v2Budget, skipped, rirByExercise, rpeByExercise, intervalProgress,
+    sessionId, setsByExercise, setSetsByExercise, historyRes, sessionStartedAt, finishError, closedSessionId,
+    readinessHints, lightMode, lightOffer, setLightOffer, replaced, note, noteOpen, setNoteOpen, ensureSession,
+  } = session;
+  const [focusExerciseId, setFocusExerciseId] = useExerciseFocus({ plan, session, rest });
+  const {
+    undoStack, setUndoStack, toggleSet, editSet, handleLogFocusSet, undoLastSet,
+    addExtraSet, deleteOpenSet, setRir, toggleRpe, reportInterval, finishInterval,
+  } = useSetLogging({ plan, isV2, session, setSync, rest, setFocusExerciseId });
+  const {
+    swapTarget, setSwapTarget, applySwap, revertSwap, saveSkipped, skipExercise,
+    changeV2, previewBudget, confirmBudget, applyLightMode, handleReadiness,
+  } = useSessionAdaptations({ plan, isV2, v2View, session, setSync, isOnline, focusExerciseId, setFocusExerciseId });
+  const { finishPending, discardConfirm, setDiscardConfirm, completion, discardSession, finishWorkout, updateNote, leaveCompletion } =
+    useFinishWorkout({ plan, isV2, session, setSync, rest, setFocusExerciseId, setUndoStack, setSwapTarget });
 
-  useEffect(() => {
-    if (!sessionId) return;
-    saveResumeState(sessionId, { focusExerciseId, rest: rest.state });
-  }, [sessionId, focusExerciseId, rest.state]);
-  const [finishPending, setFinishPending] = useState(false);
-  const [discardConfirm, setDiscardConfirm] = useState(false);
-  const [finishError, setFinishError] = useState(null);
-  // Offline abgeschlossen: der Abschluss liegt in der Warteschlange, die Einheit ist zu.
-  const [closedSessionId, setClosedSessionId] = useState(null);
-  const [undoStack, setUndoStack] = useState([]);
+  // Nur Anzeige: was gerade aufgeklappt ist.
+  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [proposalsOpen, setProposalsOpen] = useState(false);
+  const [budgetOpen, setBudgetOpen] = useState(false);
+  const [nextBlockOpen, setNextBlockOpen] = useState(false);
   const [readinessOpen, setReadinessOpen] = useState(false);
-  const [readinessHints, setReadinessHints] = useState(null);
-  const [lightMode, setLightMode] = useState(false);
-  const [lightOffer, setLightOffer] = useState(false);
-  const [completion, setCompletion] = useState(null);
   const [detailExercise, setDetailExercise] = useState(null);
   const [muscleExercise, setMuscleExercise] = useState(null);
-  const [rpeByExercise, setRpeByExercise] = useState({});
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  // Übungs-Tausch nur für diese Session: [{ original_id, exercise }] — Sätze
-  // laufen unter der Ersatz-Id, Persistenz in sessions.adaptations_json.replaced.
-  const [replaced, setReplaced] = useState([]);
-  const [swapTarget, setSwapTarget] = useState(null);
-  // Satz-Änderungen zum Server (oder offline in die Warteschlange). Nach jedem
-  // Senden den Offline-Cache der laufenden Session aktuell halten (Kaltstart ohne Netz).
-  const setSync = useMemo(
-    () =>
-      createSetSync({
-        // Kein Refetch pro Satz: den Cache der laufenden Session direkt nachziehen,
-        // damit ein Wiedereinstieg (Resume) den aktuellen Stand sieht.
-        onSent: (entry) =>
-          queryClient.setQueryData(['sessions-recent'], (old) => {
-            if (!old?.active || old.active.session_id !== entry.sessionId) return old;
-            return {
-              ...old,
-              active: {
-                ...old.active,
-                first_set_at: old.active.first_set_at ?? new Date().toISOString().slice(0, 19).replace('T', ' '),
-                set_logs: mergeQueuedSets(old.active.set_logs, [entry], entry.sessionId),
-              },
-            };
-          }),
-      }),
-    [queryClient]
-  );
-  const setsRef = useRef({});
-  useEffect(() => {
-    setsRef.current = setsByExercise;
-  }, [setsByExercise]);
-  // Verlassen des Screens speichert ausstehende Satz-Änderungen sofort,
-  // statt sie mit dem Timer zu verwerfen.
-  // Auch beim Wechsel in den Hintergrund — iOS beendet die App dort ohne Vorwarnung.
-  useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') setSync.flush();
-    };
-    document.addEventListener('visibilitychange', onHide);
-    return () => {
-      document.removeEventListener('visibilitychange', onHide);
-      setSync.flush();
-    };
-  }, [setSync]);
-  const replacedExerciseById = new Map(replaced.map((r) => [r.exercise.id, r.exercise]));
-  const [note, setNote] = useState('');
-  const [noteOpen, setNoteOpen] = useState(false);
-  const noteSaveRef = useRef(null);
-
-  // Wochen-Status: jüngste finished Session je day_key innerhalb der lokalen Kalenderwoche (Mo–So)
-  const doneThisWeek = useMemo(() => doneInWeek(recent?.sessions, mondayStart()), [recent?.sessions]);
-  // Wochen-Reihenfolge ggf. per Workout-Tausch überschrieben (localStorage, nur diese Woche)
-  const orderedPlan = plan ? applyWeekOrder(plan) : plan;
-  const projection = orderedPlan ? projectWeek(orderedPlan, doneThisWeek) : { days: [], nextKey: null, todayEntry: null, trainedToday: false };
-  const nextDayKey = projection.nextKey;
-  const projectionByKey = new Map(projection.days.map((e) => [e.key, e]));
-  const progress = isV2
-    ? { done: v2View?.done_this_week ?? 0, total: v2View?.planned_this_week ?? 0 }
-    : plan
-      ? weekProgress(plan, doneThisWeek)
-      : { done: 0, total: 0 };
-  // Pausentag: heute ist kein Workout projiziert, aber es steht noch eines an.
-  const nextOpenEntry = projection.days.find((e) => e.projectedIdx != null);
-  const isRestToday = !isV2 && !projection.todayEntry && !projection.trainedToday && Boolean(nextOpenEntry);
-
-  // `recent` enthält offline den gecachten Stand — sonst fände ein Kaltstart
-  // ohne Netz die laufende Session nie.
-  function freshActiveSession() {
-    const active = recent?.active;
-    if (!active) return null;
-    if (Date.now() - parseUtc(active.started_at).getTime() > 24 * 3600 * 1000) return null;
-    return active;
-  }
-
-  // Vorauswahl: offene Session (<24h) gewinnt, sonst nächster offener Tag der Woche
-  useEffect(() => {
-    if (!isV2 || slot || !v2View || !recent) return;
-    const active = freshActiveSession();
-    const picked = pickSlot(v2View, active?.revision_group === v2View.revision_group ? active : null);
-    if (picked) {
-      setSlot(picked);
-      setDayKey(picked.day_key);
-    }
-  }, [isV2, v2View, recent, slot]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Neuer Tag oder Pause: ohne laufende Session neu wählen, statt an gestern festzuhalten.
-  const slotPaused = slot && v2View?.slots.some((s) => s.date === slot.date && s.day_key === slot.day_key && s.status === 'paused');
-  const scheduleDayRef = useRef(null);
-  useEffect(() => {
-    if (!v2View) return;
-    const changed = scheduleDayRef.current && scheduleDayRef.current !== v2View.today;
-    scheduleDayRef.current = v2View.today;
-    if ((changed || slotPaused) && !sessionId) setSlot(null);
-  }, [v2View, slotPaused, sessionId]);
-
-  useEffect(() => {
-    if (isV2 || dayKey || !plan?.days?.length || !recent) return;
-    const active = freshActiveSession();
-    if (active && plan.days.some((d) => d.key === active.day_key)) {
-      setDayKey(active.day_key);
-    } else {
-      setDayKey(nextDayKey);
-    }
-  }, [plan, recent, dayKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!dayKey || !plan || (isV2 && (!slot || !v2View))) return;
-    let cancelled = false;
-
-    async function load() {
-      const active = freshActiveSession();
-      const resumed = isV2
-        ? active?.scheduled_date === slot.date && active?.day_key === slot.day_key ? active : null
-        : active?.day_key === dayKey ? active : null;
-      const replacedList = Array.isArray(resumed?.adaptations?.replaced) ? resumed.adaptations.replaced : [];
-      // Reise: hinterlegte Alternativen für den Ort sind vorgewählt, der Plan bleibt.
-      const travel = isV2 ? v2View.slots.find((s) => s.date === slot.date && s.day_key === slot.day_key)?.travel : null;
-      // v2: laufende Session aus ihrem Snapshot (auch offline), sonst Vorschau mit dem Nutzerstand.
-      const snapshot = isV2
-        ? resumed?.resolved ??
-          resolveSession(plan, {
-            scheduledDate: slot.date,
-            dayKey: slot.day_key,
-            mode: 'normal',
-            state: { ...v2View.user_state, alternatives: [...new Set([...(v2View.user_state.alternatives ?? []), ...(travel?.alternatives ?? [])])] },
-          })
-        : null;
-      const extraIds = [
-        ...replacedList.map((r) => r.exercise?.id),
-        ...(snapshot?.exercises ?? []).map((e) => e.id),
-      ].filter(Boolean);
-      // Historie ist Anreicherung, keine Voraussetzung: offline der letzte
-      // bekannte Stand des Tages, sonst ohne Vorbelegung weiter.
-      let historyRes = null;
-      try {
-        historyRes = await api.get(
-          `/history?day_key=${encodeURIComponent(dayKey)}${extraIds.length ? `&exercise_ids=${encodeURIComponent(extraIds.join(','))}` : ''}`
-        );
-        cacheSet(`history:${dayKey}`, historyRes);
-      } catch (err) {
-        historyRes = isOfflineError(err) ? cacheGet(`history:${dayKey}`) : null;
-      }
-      // Offline geloggte, noch nicht gesendete Sätze gehören zur Session.
-      const queued = resumed ? await getQueuedSets().catch(() => []) : [];
-      if (cancelled || (isV2 && !snapshot)) return;
-      if (resumed && queued.some((e) => e.operation === 'finish' && e.sessionId === resumed.session_id)) {
-        setClosedSessionId(resumed.session_id);
-      }
-      setHistoryRes(historyRes);
-
-      setSessionId(resumed ? resumed.session_id : null);
-      sessionPromiseRef.current = null;
-
-      const resumedByExercise = {};
-      for (const log of mergeQueuedSets(resumed?.set_logs, queued, resumed?.session_id)) {
-        resumedByExercise[log.exercise_id] = resumedByExercise[log.exercise_id] || [];
-        resumedByExercise[log.exercise_id].push(log);
-      }
-
-      const light = !isV2 && Boolean(resumed?.adaptations?.light);
-      setLightMode(light);
-      if (isV2) {
-        setV2Snapshot(snapshot);
-        setV2Mode(snapshot?.mode ?? 'normal');
-        setV2Alternatives(resumed || !travel ? null : [...new Set([...(v2View.user_state.alternatives ?? []), ...travel.alternatives])]);
-        setV2Budget(resumed?.adaptations?.budget ?? null);
-        setRirByExercise(Object.fromEntries((resumed?.rpe ?? []).map((entry) => [entry.exercise_id, entry.rir])));
-        setIntervalProgress(Object.fromEntries((resumed?.interval_progress ?? []).map((p) => [p.exercise_id, p])));
-        clientRequestRef.current = null;
-      }
-      setLightOffer(false);
-      setReadinessHints(resumed?.readiness ? readinessAdaptations(resumed.readiness) : null);
-
-      const day = applyReplacements(isV2 ? budgetDay(snapshot, resumed?.adaptations?.budget) : plan.days.find((d) => d.key === dayKey), replacedList);
-      const initial = {};
-      for (const ex of day.exercises) {
-        initial[ex.id] = buildRows(ex, targetSetsFor(historyRes, ex.id), resumedByExercise[ex.id], light);
-      }
-      setSetsByExercise(initial);
-      setReplaced(replacedList);
-      setSkipped(Array.isArray(resumed?.adaptations?.skipped) ? resumed.adaptations.skipped : []);
-      setRpeByExercise(
-        Object.fromEntries((resumed?.rpe ?? []).map((entry) => [entry.exercise_id, entry.rpe]))
-      );
-      setNote(resumed?.note ?? '');
-      setNoteOpen(Boolean(resumed?.note));
-      setSessionStartedAt(resumed?.first_set_at ? parseUtc(resumed.first_set_at).getTime() : null);
-    }
-
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [dayKey, plan?.plan_id ?? null, slot?.date, Boolean(v2View), reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Lazy: Session entsteht erst beim ersten Satz-Haken bzw. explizit über „Nochmal starten"
-  function ensureSession() {
-    if (sessionId) return Promise.resolve(sessionId);
-    if (!sessionPromiseRef.current) {
-      // v2: Termin + Modus; der Server rechnet den Snapshot neu. Stabile
-      // client_request_id, damit ein Retry keine zweite Session anlegt.
-      clientRequestRef.current ??= `start-${newEventId()}`;
-      const body = isV2
-        ? {
-            plan_id: plan.plan_id,
-            scheduled_date: slot.date,
-            day_key: slot.day_key,
-            mode: v2Mode,
-            client_request_id: clientRequestRef.current,
-            alternatives: v2Alternatives ?? v2View?.user_state?.alternatives ?? [],
-            ...(v2Budget && { budget: v2Budget.minutes }),
-          }
-        : { day_key: dayKey };
-      sessionPromiseRef.current = api
-        .post('/sessions', body)
-        .then((res) => {
-          setSessionId(res.session_id);
-          if (isV2 && res.resolved) {
-            setV2Snapshot(res.resolved);
-            setV2Budget(res.adaptations?.budget ?? null);
-          }
-          // Neu laden, damit der Offline-Cache die laufende Session kennt.
-          queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
-          return res.session_id;
-        })
-        .catch((err) => {
-          sessionPromiseRef.current = null;
-          throw err;
-        });
-    }
-    return sessionPromiseRef.current;
-  }
-
-  // Fokus-Ansicht zeigt eine vorausgefüllte Zahl an — der State muss diesen Wert
-  // tatsächlich tragen, sonst postet "Satz geschafft" einen leeren Wert.
-  useEffect(() => {
-    if (!focusExerciseId) return;
-    const rows = setsByExercise[focusExerciseId];
-    if (!rows) return;
-    let exercise =
-      replaced.find((r) => r.exercise.id === focusExerciseId)?.exercise ??
-      v2Snapshot?.exercises.find((e) => e.id === focusExerciseId) ??
-      plan?.days?.flatMap((d) => d.exercises ?? []).find((e) => e.id === focusExerciseId);
-    if (!exercise) return;
-    if (lightMode) exercise = lightenExercise(exercise);
-    const targetIndex = activeIndex(rows);
-    const row = rows[targetIndex];
-    if (!row) return;
-    const updates = missingTargets(exercise, row);
-
-    if (Object.keys(updates).length) {
-      setSetsByExercise((prev) => ({
-        ...prev,
-        [focusExerciseId]: prev[focusExerciseId].map((r, i) => (i === targetIndex ? { ...r, ...updates } : r)),
-      }));
-    }
-  }, [focusExerciseId, setsByExercise, plan, lightMode, replaced, v2Snapshot]);
-
-  async function toggleSet(exercise, index) {
-    const row = setsByExercise[exercise.id][index];
-    const nextLogged = !row.logged;
-
-    const setKey = {
-      exercise_id: exercise.id,
-      set_number: row.set_number,
-    };
-
-    let sid;
-    try {
-      sid = await ensureSession();
-    } catch {
-      return; // Session-Start fehlgeschlagen — Haken bleibt unverändert
-    }
-
-    if (nextLogged) await setSync.save(sid, isV2 ? v2RowPayload(exercise, row) : rowPayload(exercise, row));
-    else await setSync.remove(sid, setKey);
-
-    setSetsByExercise((prev) => ({
-      ...prev,
-      [exercise.id]: setLogged(prev[exercise.id], index, nextLogged),
-    }));
-
-    if (nextLogged) {
-      if (!sessionStartedAt) setSessionStartedAt(Date.now());
-      if (!isV2) rest.start();
-      else {
-        const seconds = restAfter(exercise, row.set_number, setsByExercise[exercise.id].length);
-        if (seconds) rest.start(seconds);
-      }
-      setUndoStack((prev) => [...prev, { exerciseId: exercise.id, index }]);
-    } else {
-      const stillLogged = Object.entries(setsByExercise).some(([exId, rows]) =>
-        rows.some((s, i) => s.logged && !(exId === exercise.id && i === index))
-      );
-      if (!stillLogged) setSessionStartedAt(null);
-    }
-  }
-
-  // Laufende Session komplett verwerfen — set_logs bleiben in der DB, zaehlen aber nirgends mehr.
-  async function discardSession() {
-    if (!sessionId) return;
-    try {
-      await api.post(`/sessions/${sessionId}/discard`);
-    } catch {
-      return;
-    }
-    setDiscardConfirm(false);
-    setSessionId(null);
-    setSessionStartedAt(null);
-    sessionPromiseRef.current = null;
-    rest.skip();
-    clearResumeState();
-    setUndoStack([]);
-    setRpeByExercise({});
-    setReadinessHints(null);
-    setLightMode(false);
-    setLightOffer(false);
-    setNote('');
-    setNoteOpen(false);
-    setFocusExerciseId(null);
-    setReplaced([]);
-    setSwapTarget(null);
-    queryClient.invalidateQueries({ queryKey: ['plan-schedule'] });
-    if (isV2) {
-      setReloadTick((n) => n + 1);
-      queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
-      return;
-    }
-    // Rows zurück auf Planwerte — auch getauschte Übungen fallen damit weg.
-    const dayPlan = plan?.days?.find((d) => d.key === dayKey);
-    setSetsByExercise(
-      Object.fromEntries(
-        (dayPlan?.exercises ?? []).map((ex) => [ex.id, buildRows(ex, targetSetsFor(historyRes, ex.id), null, false)])
-      )
-    );
-    queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
-  }
-
-  // Erledigter Satz nachträglich geändert: entprellt neu speichern, mit dem
-  // Stand der Zeile zum Sendezeitpunkt.
-  function schedulePersist(exercise, index) {
-    if (!sessionId) return;
-    setSync.saveLater(sessionId, `${exercise.id}:${index}`, () => {
-      const row = setsRef.current[exercise.id]?.[index];
-      if (!row?.logged) return null;
-      return isV2 ? v2RowPayload(exercise, row) : rowPayload(exercise, row);
-    });
-  }
-
-  // Wert eines Satzes ändern. Gerechnet wird im State-Update selbst, damit
-  // schnelle Trommel-Schritte nicht auf einem veralteten Render-Wert landen.
-  function editSet(exercise, index, field, change) {
-    setSetsByExercise((prev) => ({ ...prev, [exercise.id]: editRow(exercise, prev[exercise.id], index, field, change) }));
-    if (setsByExercise[exercise.id]?.[index]?.logged) schedulePersist(exercise, index);
-  }
-
-  // Übungs-Tausch (nur diese Session). Der Ersatz übernimmt die Satzzahl des
-  // Originals, loggt aber unter eigener Id — Historie des Originals bleibt sauber.
-  function persistReplaced(next) {
-    ensureSession()
-      .then((sid) => api.post(`/sessions/${sid}/adaptations`, { replaced: next }))
-      .catch(() => {
-        /* best effort — lokal bereits aktiv, Reload verliert den Tausch */
-      });
-  }
-
-  async function applySwap(current, entry) {
-    const planDayRaw = plan?.days?.find((d) => d.key === dayKey);
-    const originalId = replaced.find((r) => r.exercise.id === current.id)?.original_id ?? current.id;
-    const original = planDayRaw?.exercises.find((e) => e.id === originalId) ?? current;
-    const planIds = new Set((plan?.days ?? []).flatMap((d) => d.exercises.map((e) => e.id)));
-    const replacement = buildReplacement(original, entry, planIds);
-    const next = [...replaced.filter((r) => r.original_id !== originalId), { original_id: originalId, exercise: replacement }];
-
-    let prefill = null;
-    try {
-      const res = await api.get(
-        `/history?day_key=${encodeURIComponent(dayKey)}&exercise_ids=${encodeURIComponent(replacement.id)}`
-      );
-      prefill = targetSetsFor(res, replacement.id) ?? null;
-    } catch {
-      /* ohne Prefill weiter */
-    }
-    setSetsByExercise((prev) => ({ ...prev, [replacement.id]: buildRows(replacement, prefill, null, lightMode) }));
-    setReplaced(next);
-    setSwapTarget(null);
-    if (focusExerciseId === current.id) setFocusExerciseId(replacement.id);
-    persistReplaced(next);
-  }
-
-  function revertSwap(current) {
-    const entry = replaced.find((r) => r.exercise.id === current.id);
-    if (!entry) return;
-    const planDayRaw = plan?.days?.find((d) => d.key === dayKey);
-    const original = planDayRaw?.exercises.find((e) => e.id === entry.original_id);
-    const next = replaced.filter((r) => r.original_id !== entry.original_id);
-    if (original) {
-      setSetsByExercise((prev) =>
-        prev[original.id]
-          ? prev
-          : { ...prev, [original.id]: buildRows(original, targetSetsFor(historyRes, original.id), null, lightMode) }
-      );
-    }
-    setReplaced(next);
-    setSwapTarget(null);
-    if (focusExerciseId === current.id && original) setFocusExerciseId(original.id);
-    persistReplaced(next);
-  }
-
-  // Überspringen löscht nichts: geloggte Sätze bleiben, offene zählen nicht mehr als Soll.
-  function saveSkipped(next) {
-    setSkipped(next);
-    ensureSession()
-      .then((sid) => api.post(`/sessions/${sid}/adaptations`, { skipped: next }))
-      .catch(() => {
-        /* lokal aktiv; ohne Netz verliert ein Reload das Überspringen, nie einen Satz */
-      });
-  }
-
-  function skipExercise(exercise) {
-    setSwapTarget(null);
-    setFocusExerciseId(null);
-    saveSkipped([...skipped, exercise.id]);
-  }
-
-  function currentSetIndexFor(exerciseId) {
-    return activeIndex(setsByExercise[exerciseId] ?? []);
-  }
-
-  async function handleLogFocusSet(exercise) {
-    const rows = setsByExercise[exercise.id] ?? [];
-    const targetIndex = currentSetIndexFor(exercise.id);
-    const isLast = targetIndex === rows.length - 1;
-    await toggleSet(exercise, targetIndex);
-    if (isLast) {
-      setTimeout(() => setFocusExerciseId(null), 350);
-    }
-  }
 
   // Workout-Tausch: offener Tag rückt in der Wochensequenz nach vorn — Kalender zieht mit.
   function selectWorkout(d) {
@@ -669,327 +155,6 @@ export default function Heute() {
     setFocusExerciseId(null);
     setSwitcherOpen(false);
   }
-
-  async function undoLastSet() {
-    const last = undoStack[undoStack.length - 1];
-    if (!last || !plan) return;
-    let exercise = replacedExerciseById.get(last.exerciseId) ?? v2Snapshot?.exercises.find((e) => e.id === last.exerciseId) ?? null;
-    for (const d of plan.days ?? []) {
-      if (exercise) break;
-      exercise = d.exercises?.find((e) => e.id === last.exerciseId);
-    }
-    if (!exercise) return;
-    setUndoStack((prev) => prev.slice(0, -1));
-    await toggleSet(exercise, last.index);
-  }
-
-  async function handleReadiness(readiness) {
-    let sid = sessionId;
-    if (!sid) {
-      try {
-        sid = await ensureSession();
-      } catch {
-        return;
-      }
-    }
-    try {
-      await api.post(`/sessions/${sid}/readiness`, readiness);
-      setReadinessHints(readinessAdaptations(readiness));
-      if (recoveryOffer(readiness).light && !lightMode) setLightOffer(true);
-    } catch {
-      /* optional */
-    }
-  }
-
-  // v2: Modus bzw. geplante Variante vor dem ersten Satz ändern. Mit Session
-  // rechnet der Server neu (danach gesperrt), sonst die lokale Vorschau.
-  async function changeV2(next) {
-    const mode = next.mode ?? v2Mode;
-    const alternatives = next.alternatives ?? v2Alternatives ?? v2View?.user_state?.alternatives ?? [];
-    let snapshot;
-    if (sessionId) {
-      try {
-        snapshot = (await api.post(`/sessions/${sessionId}/resolve`, next)).resolved;
-      } catch {
-        setFinishError('Änderung nicht möglich — nach dem ersten Satz ist die Einheit festgelegt.');
-        return;
-      }
-    } else {
-      snapshot = resolveSession(plan, {
-        scheduledDate: slot.date,
-        dayKey: slot.day_key,
-        mode,
-        state: { ...v2View?.user_state, alternatives },
-      });
-    }
-    setFinishError(null);
-    setV2Mode(mode);
-    setV2Alternatives(alternatives);
-    setV2Snapshot(snapshot);
-    setV2Budget(null);
-    setLightOffer(false);
-    setSetsByExercise(
-      Object.fromEntries(
-        snapshot.exercises.map((ex) => [ex.id, buildRows(ex, targetSetsFor(historyRes, ex.id), null, false)])
-      )
-    );
-  }
-
-  // Kürzung (oder null = Original) auf Tag und offene Zeilen anwenden.
-  function applyBudgetLocally(budget) {
-    setV2Budget(budget);
-    const next = applyReplacements(budgetDay(v2Snapshot, budget), replaced);
-    setSetsByExercise((prev) => ({
-      ...prev,
-      ...Object.fromEntries(next.exercises.map((ex) => [ex.id, fitRows(ex, targetSetsFor(historyRes, ex.id), prev[ex.id])])),
-    }));
-  }
-
-  // Alles Lokale zuerst zum Server: die Vorschau muss jeden geloggten Satz kennen.
-  async function previewBudget(budget) {
-    if (sessionId) {
-      await setSync.flush();
-      return api.post('/sessions/preview', { session_id: sessionId, budget });
-    }
-    return api.post('/sessions/preview', {
-      plan_id: plan.plan_id,
-      scheduled_date: slot.date,
-      day_key: slot.day_key,
-      mode: v2Mode,
-      alternatives: v2Alternatives ?? v2View?.user_state?.alternatives ?? [],
-      budget,
-    });
-  }
-
-  async function confirmBudget(preview) {
-    if (sessionId) {
-      const res = await api.post(`/sessions/${sessionId}/budget`, { budget: preview.budget, version: preview.version });
-      applyBudgetLocally(res.adaptations.budget ?? null);
-      return;
-    }
-    if (preview.mode === 'short') return changeV2({ mode: 'short' });
-    applyBudgetLocally(
-      preview.budget == null
-        ? null
-        : {
-            minutes: preview.budget,
-            removed: preview.removed.map((r) => r.exercise_id),
-            sets: Object.fromEntries(preview.reduced.map((r) => [r.exercise_id, r.to])),
-          }
-    );
-  }
-
-  // Reise mit Zeitbudget: die Kürzung ist vorbereitet, änderbar wie jede andere.
-  const travelBudget = isV2 && !sessionId && slot ? v2View?.slots.find((s) => s.date === slot.date && s.day_key === slot.day_key)?.travel?.budget ?? null : null;
-  const travelAppliedRef = useRef(null);
-  const snapshotReady = v2Snapshot?.scheduled_date === slot?.date && Boolean(v2Snapshot);
-  useEffect(() => {
-    const key = travelBudget && snapshotReady ? `${slot.date}|${travelBudget}` : null;
-    if (!key || travelAppliedRef.current === key || !isOnline) return;
-    travelAppliedRef.current = key;
-    previewBudget(travelBudget).then(confirmBudget).catch(() => {
-      /* ohne Vorschau bleibt die ganze Einheit stehen */
-    });
-  }, [travelBudget, snapshotReady, isOnline]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // RIR 0–5 oder unbekannt (null). Endgültiger Wert mit stabiler event_id, offline in der Queue.
-  async function setRir(exercise, value) {
-    let sid;
-    try {
-      sid = await ensureSession();
-    } catch {
-      return;
-    }
-    setRirByExercise((prev) => ({ ...prev, [exercise.id]: value }));
-    await setSync.event(sid, 'rpe', { exercise_id: exercise.id, rpe: null, rir: value, event_id: `rir-${newEventId()}` });
-  }
-
-  async function reportInterval(exercise, progress) {
-    let sid;
-    try {
-      sid = await ensureSession();
-    } catch {
-      return;
-    }
-    const payload = {
-      exercise_id: exercise.id,
-      event_id: `iv-${sid}-${exercise.id}-${progress.seq}`,
-      seq: progress.seq,
-      status: progress.status,
-      segment: progress.segment,
-      round: progress.round,
-      remaining_s: progress.remaining_s,
-      ends_at: progress.ends_at,
-      elapsed_s: progress.elapsed_s,
-    };
-    setIntervalProgress((prev) => ({ ...prev, [exercise.id]: payload }));
-    await setSync.event(sid, 'interval', payload);
-  }
-
-  // Intervall beendet: tatsächliche Dauer als Satz loggen (zählt für die Einheit).
-  async function finishInterval(exercise, progress) {
-    const sid = await ensureSession().catch(() => null);
-    if (!sid || !progress.elapsed_s) return;
-    const row = { ...setsByExercise[exercise.id]?.[0], set_number: 1, duration: String(progress.elapsed_s) };
-    await setSync.save(sid, { ...v2RowPayload(exercise, row), duration_s: progress.elapsed_s });
-    setSetsByExercise((prev) => ({
-      ...prev,
-      [exercise.id]: (prev[exercise.id] ?? [row]).map((r, i) => (i === 0 ? { ...r, ...row, logged: true } : r)),
-    }));
-    if (!sessionStartedAt) setSessionStartedAt(Date.now());
-  }
-
-  // Leichte Version an/aus: ungeloggte Rows werden neu aus dem (ggf. reduzierten) Plan
-  // aufgebaut, geloggte Sätze bleiben unangetastet. Persistenz best effort.
-  async function applyLightMode(next) {
-    if (isV2) return changeV2({ mode: next ? 'light' : 'normal' });
-    setLightMode(next);
-    setLightOffer(false);
-    const dayPlan = applyReplacements(plan?.days?.find((d) => d.key === dayKey), replaced);
-    setSetsByExercise((prev) => {
-      const out = {};
-      for (const ex of dayPlan?.exercises ?? []) {
-        out[ex.id] = rebuildOpenRows(ex, targetSetsFor(historyRes, ex.id), prev[ex.id], next);
-      }
-      return out;
-    });
-    try {
-      const sid = await ensureSession();
-      await api.post(`/sessions/${sid}/adaptations`, { light: next });
-    } catch {
-      /* optional — lokal bereits aktiv */
-    }
-  }
-
-  async function finishWorkout() {
-    if (finishPending) return;
-    setFinishPending(true);
-    setFinishError(null);
-    try {
-      const outcome = await setSync.finish(sessionId, { note: note.trim() || null });
-      if (outcome.queued) {
-        clearTimeout(noteSaveRef.current);
-        rest.skip();
-        clearResumeState();
-        setFocusExerciseId(null);
-        setClosedSessionId(sessionId);
-        return;
-      }
-      showCompletion(outcome.result);
-    } catch (err) {
-      setFinishError(
-        err?.code === 'blocked'
-          ? 'Der Server hat eine Änderung abgelehnt. Oben erneut senden oder verwerfen, dann abschließen.'
-          : err?.status === 409
-            ? 'Diese Einheit wurde auf einem anderen Gerät verworfen.'
-            : 'Abschließen fehlgeschlagen. Bitte erneut versuchen.'
-      );
-    } finally {
-      setFinishPending(false);
-    }
-  }
-
-  function refreshAfterFinish() {
-    return Promise.all(
-      ['history', 'sessions-recent', 'sessions-range', 'sessions-recap', 'stats', 'progress-summary', 'progression-proposals', 'plan-schedule', 'plan-slots'].map(
-        (key) => queryClient.invalidateQueries({ queryKey: [key] })
-      )
-    );
-  }
-
-  function showCompletion(res) {
-    refreshAfterFinish();
-    clearTimeout(noteSaveRef.current);
-    rest.skip();
-    clearResumeState();
-    const dayPlan = applyReplacements(isV2 ? budgetDay(v2Snapshot, v2Budget) : plan?.days?.find((d) => d.key === dayKey), replaced);
-    setCompletion({
-      session_id: res.session_id,
-      summary: res.summary,
-      evaluation: res.evaluation,
-      records: res.new_records ?? [],
-      day_name: dayPlan?.name ?? 'Workout',
-      stats: summarizeSession(dayPlan, res.summary, sessionStartedAt ? Date.now() - sessionStartedAt : null),
-    });
-  }
-
-  // Der offline eingereihte Abschluss ist beim Server: genau einmal zeigen.
-  // Hat ein anderer Tab ihn schon gemeldet (already_finished), nur aufräumen.
-  const queueFinishedRef = useRef(null);
-  queueFinishedRef.current = async (finished) => {
-    const own = finished.find((f) => f.sessionId === closedSessionId);
-    if (own && !own.result?.already_finished) {
-      showCompletion(own.result);
-      return;
-    }
-    await refreshAfterFinish();
-    if (!own) return;
-    setClosedSessionId(null);
-    setSessionId(null);
-    setSessionStartedAt(null);
-    setSlot(null);
-    setDayKey(null);
-  };
-  useEffect(() => {
-    const onFinished = (e) => queueFinishedRef.current(e.detail);
-    window.addEventListener(QUEUE_FINISHED_EVENT, onFinished);
-    return () => window.removeEventListener(QUEUE_FINISHED_EVENT, onFinished);
-  }, []);
-
-  function addExtraSet(exercise) {
-    setSetsByExercise((prev) => ({ ...prev, [exercise.id]: addRow(exercise, prev[exercise.id]) }));
-  }
-
-  // Nur offene Sätze am Ende der Reihe — geloggte nimmt „Rückgängig" zurück.
-  function deleteOpenSet(exercise, index) {
-    setSetsByExercise((prev) => ({ ...prev, [exercise.id]: removeOpenRow(prev[exercise.id], index) }));
-  }
-
-  // Notiz verzögert speichern, damit ein Reload mitten im Training sie behält.
-  function updateNote(value) {
-    setNote(value);
-    clearTimeout(noteSaveRef.current);
-    if (!sessionId) return;
-    noteSaveRef.current = setTimeout(() => {
-      api.post(`/sessions/${sessionId}/note`, { note: value.trim() || null }).catch(() => {});
-    }, 800);
-  }
-
-  // RPE ist optionale Zusatzinfo — bei Fehlern wird die Auswahl zurückgerollt.
-  async function toggleRpe(exercise, value) {
-    const current = rpeByExercise[exercise.id] ?? null;
-    const next = current === value ? null : value;
-
-    let sid;
-    try {
-      sid = await ensureSession();
-    } catch {
-      return;
-    }
-
-    setRpeByExercise((prev) => ({ ...prev, [exercise.id]: next }));
-    try {
-      await api.post(`/sessions/${sid}/rpe`, { exercise_id: exercise.id, rpe: next });
-    } catch {
-      setRpeByExercise((prev) => ({ ...prev, [exercise.id]: current }));
-    }
-  }
-
-  // Identität muss stabil bleiben, sonst startet der Auto-Weiter-Timer im Overlay neu.
-  const leaveCompletion = useCallback(() => {
-    if (!completion) return;
-    setCompletion(null);
-    navigate(`/session/${completion.session_id}/auswertung`, {
-      state: {
-        summary: completion.summary,
-        evaluation: completion.evaluation,
-        // Für die Share-Card direkt nach dem Finish — Rekorde gibt es nur hier.
-        records: completion.records,
-        stats: completion.stats,
-        day_name: completion.day_name,
-      },
-    });
-  }, [completion, navigate]);
 
   if (planLoading) {
     return (
