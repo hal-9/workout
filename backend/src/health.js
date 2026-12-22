@@ -48,7 +48,7 @@ export const importSchema = z
     schema_version: z.literal(1),
     source: z.enum(IMPORT_SOURCES),
     timezone: z.string().max(60).refine(validTimeZone, 'Unbekannte Zeitzone'),
-    observed_at: z.string().datetime(),
+    observed_at: z.string().datetime({ offset: true }), // iOS schreibt den Zeitversatz aus
     days: z
       .array(
         z
