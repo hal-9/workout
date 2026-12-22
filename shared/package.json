@@ -24,7 +24,8 @@
     "./bandAssist": "./bandAssist.js",
     "./exercises.json": "./exercises.json",
     "./sessionFit": "./sessionFit.js",
-    "./healthMetrics": "./healthMetrics.js"
+    "./healthMetrics": "./healthMetrics.js",
+    "./trends": "./trends.js"
   },
   "dependencies": {
     "zod": "^3.23.8"

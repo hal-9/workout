@@ -16,6 +16,8 @@ function getActivePlan(db, userId) {
 const PRIVATE_TABLES = {
   plan_pauses: 'revision_group, from_date, to_date, reason, created_at',
   exercise_notes: 'scope, exercise_id, location, note, updated_at',
+  goals: 'metric, direction, target_min, target_max, unit, baseline_value, baseline_date, start_date, end_date, archived_at',
+  plan_checkpoints: 'revision_group, week, status, measured_on, tests_json, skipped_json, answers_json',
   exercise_priorities: 'revision_group, slot_id, priority',
 };
 

@@ -61,7 +61,7 @@ export function buildProgressSummaryForUser(db, userId) {
   );
   const setsStmt = db.prepare(
     `SELECT set_number, reps, weight_kg, duration_s, band_count FROM set_logs
-     WHERE session_id = ? AND exercise_id = ? ORDER BY set_number`
+     WHERE session_id = ? AND exercise_id = ? AND COALESCE(set_type, 'working') != 'warmup' ORDER BY set_number`
   );
 
   const seen = new Set();

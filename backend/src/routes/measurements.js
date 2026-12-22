@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { isIsoDate } from 'shared';
 import { requireAuth } from '../auth.js';
+import { saveMeasurement } from '../measurementStore.js';
 
 // Freiwilliges Messprotokoll je Nutzer und lokalem Datum. null = unbekannt, 0 ist ein Messwert.
 const num = (max) => z.number().min(0).max(max).nullable().optional();
@@ -49,23 +50,7 @@ export function measurementsRouter(db) {
     if (!parsed.success) {
       return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
     }
-    const sent = FIELDS.filter((f) => f in parsed.data);
-    const tx = db.transaction(() => {
-      db.prepare('INSERT OR IGNORE INTO measurements (user_id, local_date) VALUES (?, ?)').run(req.user.id, req.params.date);
-      if (sent.length) {
-        db.prepare(
-          `UPDATE measurements SET ${sent.map((f) => `${f} = ?`).join(', ')}, updated_at = datetime('now')
-           WHERE user_id = ? AND local_date = ?`
-        ).run(...sent.map((f) => parsed.data[f]), req.user.id, req.params.date);
-      }
-      const row = db.prepare(`SELECT local_date, ${FIELDS.join(', ')} FROM measurements WHERE user_id = ? AND local_date = ?`).get(req.user.id, req.params.date);
-      if (FIELDS.every((f) => row[f] === null)) {
-        db.prepare('DELETE FROM measurements WHERE user_id = ? AND local_date = ?').run(req.user.id, req.params.date);
-        return null;
-      }
-      return row;
-    });
-    const row = tx();
+    const row = saveMeasurement(db, req.user.id, req.params.date, parsed.data);
     res.json({ measurement: row });
   });
 
