@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { discardFailedEntries, getQueueCounts, syncQueue } from '../offlineQueue.js';
+import { QUEUE_FINISHED_EVENT, discardFailedEntries, getQueueCounts, retryFailedEntries, syncQueue } from '../offlineQueue.js';
 
 export default function OfflineIndicator() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -39,9 +39,11 @@ export default function OfflineIndicator() {
       setIsOnline(false);
     }
 
+    window.addEventListener(QUEUE_FINISHED_EVENT, refreshPending);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     return () => {
+      window.removeEventListener(QUEUE_FINISHED_EVENT, refreshPending);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -74,11 +76,22 @@ export default function OfflineIndicator() {
         <button
           type="button"
           onClick={async () => {
-            await discardFailedEntries();
-            refreshPending();
+            await retryFailedEntries();
+            sync();
           }}
           className="btn btn-secondary"
-          style={{ minHeight: 36, padding: '0 12px', border: 'none', borderRadius: 999, fontSize: 13, cursor: 'pointer' }}
+          style={{ minHeight: 44, padding: '0 12px', border: 'none', borderRadius: 999, fontSize: 13, cursor: 'pointer' }}
+        >
+          Erneut
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            await discardFailedEntries();
+            sync();
+          }}
+          className="btn btn-secondary"
+          style={{ minHeight: 44, padding: '0 12px', border: 'none', borderRadius: 999, fontSize: 13, cursor: 'pointer' }}
         >
           Verwerfen
         </button>
@@ -90,10 +103,10 @@ export default function OfflineIndicator() {
 
   const label = !isOnline
     ? pending > 0
-      ? `Offline · ${pending} Sätze auf diesem Gerät gespeichert`
+      ? `Offline · ${pending} Änderungen auf diesem Gerät gespeichert`
       : 'Offline · Sätze werden auf diesem Gerät gespeichert'
     : pending > 0
-      ? `Sync läuft… · ${pending} Sätze`
+      ? `Sync läuft… · ${pending} Änderungen`
       : 'Synchronisiert';
 
   // Offline: Wolke durchgestrichen · Sync: Pfeile im Kreis · fertig: Haken

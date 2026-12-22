@@ -62,6 +62,7 @@ const request = (req) =>
 // Replay-Logik nutzt — Tests geben einen Speicher im Arbeitsspeicher hinein.
 const idbStore = {
   getAll: () => withStore('readonly', (s) => request(s.getAll())),
+  get: (key) => withStore('readonly', (s) => request(s.get(key))),
   put: (entry) => withStore('readwrite', (s) => request(s.put(entry))),
   remove: (key) => withStore('readwrite', (s) => request(s.delete(key))),
   // Nur löschen, wenn der Eintrag noch der gesendete ist. Wurde er während des
@@ -78,35 +79,68 @@ const idbStore = {
     }),
 };
 
-function keyFor(payload) {
-  return `${payload.session_id}:${payload.exercise_id}:${payload.set_number}`;
+// Alle Schlüssel tragen Account, Session, Typ und Satz/Übung. Speichern und
+// Löschen desselben Satzes teilen sich den Schlüssel: nur der letzte Stand zählt.
+function keyFor(userId, sessionId, operation, payload) {
+  const base = `u${userId}:s${sessionId}`;
+  if (operation === 'finish') return `${base}:finish`;
+  if (EVENT_HANDLERS[operation]) return `${base}:${operation}:${payload.exercise_id}`;
+  return `${base}:set:${payload.exercise_id}:${payload.set_number}`;
 }
 
 const newRev = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-// Alte Einträge (vor Account-Bindung) haben keine userId — die gehören
-// niemand Bestimmtem und laufen weiter; der Server prüft den Besitz.
-const ownedBy = (userId) => (e) => e.userId == null || e.userId === userId;
+const EVENT_HANDLERS = { interval: 'postInterval', rpe: 'postRpe' };
+
+const ownedBy = (userId) => (e) => e.userId != null && e.userId === userId;
+// Einträge ohne Account-Bindung: Besitzer unbekannt, nie automatisch senden.
+const isLegacy = (e) => e.userId == null;
+const isSetWrite = (e) => e.operation !== 'finish';
+
+// Der Server hat die Änderung geprüft und abgelehnt. Netzfehler, 401, 429 und
+// 5xx sagen nichts über die Änderung selbst — die bleiben offen.
+const isRejection = (err) => Boolean(err?.status) && err.status !== 401 && err.status !== 429 && err.status < 500;
+
+// Gegenseitiger Ausschluss über Tabs (Web Locks); ohne die API pro Tab.
+const localLocks = new Map();
+function withLock(name, fn) {
+  if (globalThis.navigator?.locks?.request) return navigator.locks.request(name, fn);
+  const run = (localLocks.get(name) ?? Promise.resolve()).then(fn);
+  localLocks.set(name, run.catch(() => {}));
+  return run;
+}
+const withSessionLock = (userId, sessionId, fn) => withLock(`lilief-session:${userId}:${sessionId}`, fn);
 
 /** Offene (nicht abgelehnte) Einträge des angemeldeten Accounts. */
 export async function getQueuedSets() {
   return (await idbStore.getAll()).filter((e) => ownedBy(currentUserId)(e) && !e.failed);
 }
 
-/** Vom Server abgelehnte Änderungen — sichtbar statt still gelöscht. */
+const needsDecision = (e) => (ownedBy(currentUserId)(e) && e.failed) || isLegacy(e);
+
+/** Abgelehnte oder nicht zuordenbare Änderungen — sichtbar statt still gelöscht. */
 export async function getFailedEntries() {
-  return (await idbStore.getAll()).filter((e) => ownedBy(currentUserId)(e) && e.failed);
+  return (await idbStore.getAll()).filter(needsDecision);
 }
 
 /** Offene und abgelehnte Einträge in einem Lesevorgang. */
 export async function getQueueCounts() {
-  const own = (await idbStore.getAll()).filter(ownedBy(currentUserId));
-  const failed = own.filter((e) => e.failed).length;
-  return { pending: own.length - failed, failed };
+  const all = await idbStore.getAll();
+  return {
+    pending: all.filter((e) => ownedBy(currentUserId)(e) && !e.failed).length,
+    failed: all.filter(needsDecision).length,
+  };
 }
 
 export async function discardFailedEntries() {
-  for (const entry of await getFailedEntries()) await idbStore.remove(entry.key);
+  for (const entry of await getFailedEntries()) await idbStore.removeIfUnchanged(entry.key, entry.rev);
+}
+
+/** Abgelehnte Änderungen noch einmal versuchen. Nicht zuordenbare bleiben isoliert. */
+export async function retryFailedEntries() {
+  for (const { failed, ...entry } of await getFailedEntries()) {
+    if (failed && !isLegacy(entry)) await idbStore.put({ ...entry, rev: newRev() });
+  }
 }
 
 const defaultHandlers = {
@@ -118,68 +152,162 @@ const defaultHandlers = {
   postRpe: (sessionId, payload) => api.post(`/sessions/${sessionId}/rpe`, payload),
 };
 
-const EVENT_HANDLERS = { interval: 'postInterval', rpe: 'postRpe' };
+function deliver(handlers, { operation, sessionId, payload }) {
+  if (operation === 'finish') return handlers.postFinish(sessionId, payload);
+  if (EVENT_HANDLERS[operation]) return handlers[EVENT_HANDLERS[operation]](sessionId, payload);
+  if (operation === 'delete') return handlers.deleteSet(sessionId, payload);
+  return handlers.postSet(sessionId, payload);
+}
 
-/**
- * Spielt die Warteschlange ab. Reihenfolge: alle Satz-Änderungen vor jedem
- * Abschluss, damit „fertig" nie vor den letzten Sätzen beim Server ankommt.
- * Ohne Netz (kein HTTP-Status), abgemeldet (401) oder 5xx: abbrechen, später erneut.
- * Abgelehnt (4xx): als fehlgeschlagen markieren und mit dem Rest weitermachen.
- * Ein 409 auf einen Abschluss heißt „schon beendet/verworfen" — erledigt.
- */
-export async function replayWith(store, handlers, userId) {
-  const entries = (await store.getAll())
-    .filter((e) => ownedBy(userId)(e) && !e.failed)
-    .sort((a, b) => (a.operation === 'finish') - (b.operation === 'finish'));
+// Einträge älterer App-Versionen: mit Account auf den neuen Schlüssel heben
+// (ein neuerer Eintrag dort gewinnt), ohne Account isolieren.
+async function migrateLegacy(store, entries) {
   for (const entry of entries) {
-    try {
-      if (entry.operation === 'finish') await handlers.postFinish(entry.sessionId, entry.payload);
-      else if (EVENT_HANDLERS[entry.operation]) await handlers[EVENT_HANDLERS[entry.operation]](entry.sessionId, entry.payload);
-      else if (entry.operation === 'delete') await handlers.deleteSet(entry.sessionId, entry.payload);
-      else await handlers.postSet(entry.sessionId, entry.payload);
-      await store.removeIfUnchanged(entry.key, entry.rev);
-    } catch (err) {
-      if (!err.status || err.status >= 500 || err.status === 401) break;
-      if (entry.operation === 'finish' && err.status === 409) await store.removeIfUnchanged(entry.key, entry.rev);
-      else await store.markFailed(entry.key, entry.rev, err.status);
+    if (isLegacy(entry)) {
+      if (!entry.failed) await store.markFailed(entry.key, entry.rev, 'legacy');
+      continue;
     }
+    const key = keyFor(entry.userId, entry.sessionId, entry.operation, entry.payload);
+    if (entry.key === key) continue;
+    if (!(await store.get(key))) await store.put({ ...entry, key });
+    await store.removeIfUnchanged(entry.key, entry.rev);
   }
 }
 
-// Ein Sync zur Zeit pro Tab: online-Event, Indikator und Abschluss können
-// gleichzeitig anstoßen — sie reihen sich hintereinander.
-let chain = Promise.resolve();
-export function syncQueue(handlers = defaultHandlers, store = idbStore) {
-  chain = chain.then(() => replayWith(store, handlers, currentUserId)).catch(() => {});
-  return chain;
+// Eine Session abspielen: erst Sätze und Ereignisse, dann der Abschluss — und
+// der nur, wenn davor nichts offen oder abgelehnt ist.
+async function replaySession(store, handlers, userId, sessionId, finished) {
+  const mine = async () => (await store.getAll()).filter((e) => ownedBy(userId)(e) && e.sessionId === sessionId);
+  const keys = (await mine()).sort((a, b) => isSetWrite(b) - isSetWrite(a)).map((e) => e.key);
+  for (const key of keys) {
+    const entry = await store.get(key);
+    if (!entry || entry.failed) continue;
+    if (entry.operation === 'finish' && (await mine()).some(isSetWrite)) return null;
+    try {
+      const result = await deliver(handlers, entry);
+      await store.removeIfUnchanged(key, entry.rev);
+      if (entry.operation === 'finish') finished.push({ sessionId, result });
+    } catch (err) {
+      if (!isRejection(err)) return !err.status ? 'offline' : err.status === 401 ? 'paused' : 'retry';
+      // Bereits beendet beantwortet der Server mit 200 (already_finished). Ein
+      // 409 auf den Abschluss heißt also: anderswo verworfen — ein Konflikt.
+      const reason = entry.operation === 'finish' && err.status === 409 ? 'discarded' : err.status;
+      await store.markFailed(key, entry.rev, reason);
+    }
+  }
+  return null;
 }
 
 /**
- * Satz-Änderungen einer Session zum Server bringen. Eine Regel für Loggen,
- * Entfernen und nachträgliches Ändern: sofort senden; ohne Netz oder bei
- * Ablehnung in die Warteschlange — der Sync wiederholt Netzfehler und zeigt
- * Ablehnungen an, statt sie still zu verlieren.
- * `onSent({ sessionId, operation, payload })` läuft nach jedem erfolgreichen Senden. Tests geben Speicher und
- * Handler hinein.
+ * Spielt die Warteschlange ab, Session für Session unter derselben Sperre wie
+ * direkte Writes. Ohne Netz, abgemeldet (401), 429 oder 5xx: abbrechen, die
+ * Einträge bleiben. Abgelehnt (4xx): markieren und weitermachen.
+ * `retry` = Server überlastet, später erneut; `finished` = jetzt beendete Sessions.
+ */
+export async function replayWith(store, handlers, userId, { sessionId } = {}) {
+  await migrateLegacy(store, await store.getAll());
+  const sessionIds = new Set(
+    (await store.getAll())
+      .filter((e) => ownedBy(userId)(e) && !e.failed && (sessionId == null || e.sessionId === sessionId))
+      .map((e) => e.sessionId)
+  );
+  const finished = [];
+  for (const id of sessionIds) {
+    const stop = await withSessionLock(userId, id, () => replaySession(store, handlers, userId, id, finished));
+    if (stop) return { retry: stop === 'retry', stopped: stop, finished };
+  }
+  return { retry: false, stopped: null, finished };
+}
+
+/** Feuert, wenn die Warteschlange offline beendete Workouts abgeschlossen hat. */
+export const QUEUE_FINISHED_EVENT = 'lilief-queue-finished';
+
+const MAX_RETRIES = 5;
+let retryAttempt = 0;
+let retryTimer = null;
+
+// Begrenzter Backoff (2 s … 32 s); online-Event und App-Start beginnen neu.
+function scheduleRetry(handlers, store) {
+  if (retryTimer || retryAttempt >= MAX_RETRIES) return;
+  retryTimer = setTimeout(() => runSync(handlers, store), 2000 * 2 ** retryAttempt++);
+}
+
+// Ein Sync zur Zeit, über alle Tabs: online-Event, Indikator und Backoff
+// können gleichzeitig anstoßen — sie reihen sich hintereinander.
+async function runSync(handlers, store) {
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  try {
+    const outcome = await withLock('lilief-queue-replay', () => replayWith(store, handlers, currentUserId));
+    if (outcome.finished.length) {
+      globalThis.window?.dispatchEvent(new CustomEvent(QUEUE_FINISHED_EVENT, { detail: outcome.finished }));
+    }
+    if (outcome.stopped === 'retry' || outcome.stopped === 'offline') scheduleRetry(handlers, store);
+    else retryAttempt = 0;
+    return outcome;
+  } catch {
+    return null;
+  }
+}
+
+export function syncQueue(handlers = defaultHandlers, store = idbStore) {
+  retryAttempt = 0;
+  return runSync(handlers, store);
+}
+
+/**
+ * Satz-Änderungen einer Session zum Server bringen. Eine Regel für alles: der
+ * Stand liegt zuerst dauerhaft in der Warteschlange, dann geht er unter der
+ * Session-Sperre raus und verschwindet nur, wenn ihn nichts Neueres ersetzt hat.
+ * `onSent({ sessionId, operation, payload })` läuft nach jedem erfolgreichen
+ * Senden. Tests geben Speicher und Handler hinein.
  */
 export function createSetSync({ store = idbStore, handlers = defaultHandlers, onSent = () => {}, delayMs = 600 } = {}) {
   const pending = new Map();
-  const put = (key, sessionId, operation, payload) =>
-    store.put({ key, rev: newRev(), userId: currentUserId, sessionId, operation, payload });
+  const inflight = new Set();
 
-  async function send(sessionId, operation, payload) {
-    const key = keyFor({ session_id: sessionId, ...payload });
-    try {
-      if (operation === 'delete') await handlers.deleteSet(sessionId, payload);
-      else await handlers.postSet(sessionId, payload);
-      // Ältere Offline-Version desselben Satzes darf das nicht überschreiben.
-      await store.remove(key);
-      onSent({ sessionId, operation, payload });
-      return true;
-    } catch {
-      await put(key, sessionId, operation, payload);
-      return false;
-    }
+  async function persist(userId, sessionId, operation, payload) {
+    const entry = {
+      key: keyFor(userId, sessionId, operation, payload),
+      rev: newRev(),
+      userId,
+      sessionId,
+      operation,
+      payload,
+    };
+    await store.put(entry);
+    return entry;
+  }
+
+  /** `true` = beim Server (oder von einem neueren Stand abgelöst), `false` = in der Warteschlange. */
+  function write(sessionId, operation, payload, userId = currentUserId) {
+    const run = (async () => {
+      let entry;
+      try {
+        entry = await persist(userId, sessionId, operation, payload);
+      } catch {
+        // Kein lokaler Speicher (privater Modus, voll): wenigstens direkt senden.
+        entry = { key: null, rev: null, userId, sessionId, operation, payload };
+      }
+      return withSessionLock(userId, sessionId, async () => {
+        if (entry.key && (await store.get(entry.key))?.rev !== entry.rev) return true;
+        try {
+          await deliver(handlers, entry);
+        } catch (err) {
+          if (!entry.key) throw err;
+          if (isRejection(err)) await store.markFailed(entry.key, entry.rev, err.status);
+          else if (err.status !== 401) scheduleRetry(handlers, store);
+          return false;
+        }
+        if (entry.key) await store.removeIfUnchanged(entry.key, entry.rev);
+        onSent({ sessionId, operation, payload });
+        return true;
+      });
+    })();
+    inflight.add(run);
+    const done = () => inflight.delete(run);
+    run.then(done, done);
+    return run;
   }
 
   // Alle entprellten Änderungen jetzt senden (Abschluss, Verlassen).
@@ -191,56 +319,58 @@ export function createSetSync({ store = idbStore, handlers = defaultHandlers, on
 
   return {
     /** Satz speichern. `true` = beim Server, `false` = in der Warteschlange. */
-    save: (sessionId, payload) => send(sessionId, 'upsert', payload),
-    remove: (sessionId, setKey) => send(sessionId, 'delete', setKey),
+    save: (sessionId, payload) => write(sessionId, 'upsert', payload),
+    remove: (sessionId, setKey) => write(sessionId, 'delete', setKey),
     /**
-     * Entprellt speichern, pro `key` nur der letzte Stand. `getPayload` wird
-     * erst beim Senden gefragt; `null` heißt: nichts mehr zu speichern.
+     * Entprellt senden, pro `key` nur der letzte Stand. `getPayload` wird erst
+     * beim Senden gefragt; `null` heißt: nichts mehr zu speichern.
      */
     saveLater(sessionId, key, getPayload) {
       clearTimeout(pending.get(key)?.timer);
+      const userId = currentUserId;
       const run = async () => {
         pending.delete(key);
         const payload = getPayload();
-        if (payload) await send(sessionId, 'upsert', payload);
+        if (payload) await write(sessionId, 'upsert', payload, userId);
       };
-      pending.set(key, { timer: setTimeout(run, delayMs), run });
+      pending.set(key, { timer: setTimeout(() => run().catch(() => {}), delayMs), run });
     },
     flush,
+    /** v2-Ereignis (`interval` | `rpe`): pro Session und Übung zählt nur der letzte Stand. */
+    event: (sessionId, operation, payload) => write(sessionId, operation, payload),
     /**
-     * v2-Ereignis (`interval` | `rpe`) senden, sonst einreihen. Pro Session und
-     * Übung zählt nur der letzte Stand; event_id/seq verhindern Doppelbuchung.
-     */
-    async event(sessionId, operation, payload) {
-      const key = `${operation}:${sessionId}:${payload.exercise_id}`;
-      try {
-        await handlers[EVENT_HANDLERS[operation]](sessionId, payload);
-        await store.remove(key);
-        return true;
-      } catch {
-        await put(key, sessionId, operation, payload);
-        return false;
-      }
-    },
-    /**
-     * Workout abschließen — immer nach allen Satz-Änderungen. Bleibt für die
-     * Session etwas offen (offline), reiht sich der Abschluss dahinter ein:
-     * `{ queued: true }`. Sonst `{ queued: false, result }`. Lehnt der Server
-     * den Abschluss ab, fliegt der Fehler.
+     * Workout abschließen — immer nach allen Änderungen dieser Session. Bleibt
+     * etwas offen (offline), reiht sich der Abschluss dahinter ein:
+     * `{ queued: true }`. Sonst `{ queued: false, result }`. Ist eine Änderung
+     * abgelehnt, fliegt `code: 'blocked'`; lehnt der Server den Abschluss ab,
+     * fliegt dessen Fehler.
      */
     async finish(sessionId, payload) {
+      const userId = currentUserId;
       await flush();
-      await syncQueue(handlers, store);
-      const open = (await store.getAll()).filter((e) => ownedBy(currentUserId)(e) && !e.failed);
-      if (!open.some((e) => e.sessionId === sessionId)) {
-        try {
-          return { queued: false, result: await handlers.postFinish(sessionId, payload) };
-        } catch (err) {
-          if (err.status) throw err;
+      await Promise.allSettled([...inflight]);
+      await replayWith(store, handlers, userId, { sessionId });
+      return withSessionLock(userId, sessionId, async () => {
+        const open = (await store.getAll()).filter(
+          (e) => ownedBy(userId)(e) && e.sessionId === sessionId && isSetWrite(e)
+        );
+        const rejected = open.filter((e) => e.failed);
+        if (rejected.length) {
+          throw Object.assign(new Error('finish blocked by rejected changes'), { code: 'blocked', entries: rejected });
         }
-      }
-      await put(`finish:${sessionId}`, sessionId, 'finish', payload);
-      return { queued: true };
+        if (!open.length) {
+          try {
+            const result = await handlers.postFinish(sessionId, payload);
+            await store.remove(keyFor(userId, sessionId, 'finish'));
+            return { queued: false, result };
+          } catch (err) {
+            if (isRejection(err)) throw err;
+          }
+        }
+        await persist(userId, sessionId, 'finish', payload);
+        scheduleRetry(handlers, store);
+        return { queued: true };
+      });
     },
   };
 }

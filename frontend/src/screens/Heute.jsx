@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useNavigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
-import { createSetSync, getQueuedSets, mergeQueuedSets } from '../offlineQueue.js';
+import { QUEUE_FINISHED_EVENT, createSetSync, getQueuedSets, mergeQueuedSets } from '../offlineQueue.js';
 import { parseUtc, mondayStart } from '../lib/dates.js';
 import { compareExercise } from '../lib/exerciseCompare.js';
 import { splitPhases } from '../lib/cooldown.js';
@@ -214,6 +214,8 @@ export default function Heute() {
   const [finishPending, setFinishPending] = useState(false);
   const [discardConfirm, setDiscardConfirm] = useState(false);
   const [finishError, setFinishError] = useState(null);
+  // Offline abgeschlossen: der Abschluss liegt in der Warteschlange, die Einheit ist zu.
+  const [closedSessionId, setClosedSessionId] = useState(null);
   const [undoStack, setUndoStack] = useState([]);
   const [readinessOpen, setReadinessOpen] = useState(false);
   const [readinessHints, setReadinessHints] = useState(null);
@@ -256,12 +258,17 @@ export default function Heute() {
   }, [setsByExercise]);
   // Verlassen des Screens speichert ausstehende Satz-Änderungen sofort,
   // statt sie mit dem Timer zu verwerfen.
-  useEffect(
-    () => () => {
+  // Auch beim Wechsel in den Hintergrund — iOS beendet die App dort ohne Vorwarnung.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') setSync.flush();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
       setSync.flush();
-    },
-    [setSync]
-  );
+    };
+  }, [setSync]);
   const replacedExerciseById = new Map(replaced.map((r) => [r.exercise.id, r.exercise]));
   const [note, setNote] = useState('');
   const [noteOpen, setNoteOpen] = useState(false);
@@ -351,6 +358,9 @@ export default function Heute() {
       // Offline geloggte, noch nicht gesendete Sätze gehören zur Session.
       const queued = resumed ? await getQueuedSets().catch(() => []) : [];
       if (cancelled || (isV2 && !snapshot)) return;
+      if (resumed && queued.some((e) => e.operation === 'finish' && e.sessionId === resumed.session_id)) {
+        setClosedSessionId(resumed.session_id);
+      }
       setHistoryRes(historyRes);
 
       setSessionId(resumed ? resumed.session_id : null);
@@ -770,35 +780,73 @@ export default function Heute() {
     try {
       const outcome = await setSync.finish(sessionId, { note: note.trim() || null });
       if (outcome.queued) {
-        setFinishError('Offline gespeichert — Sync beim nächsten Online-Status.');
+        clearTimeout(noteSaveRef.current);
+        rest.skip();
+        clearResumeState();
+        setFocusExerciseId(null);
+        setClosedSessionId(sessionId);
         return;
       }
-      const res = outcome.result;
-      queryClient.invalidateQueries({ queryKey: ['history'] });
-      queryClient.invalidateQueries({ queryKey: ['sessions-recent'] });
-      queryClient.invalidateQueries({ queryKey: ['sessions-range'] });
-      queryClient.invalidateQueries({ queryKey: ['stats'] });
-      queryClient.invalidateQueries({ queryKey: ['progression-proposals'] });
-      queryClient.invalidateQueries({ queryKey: ['plan-schedule'] });
-
-      clearTimeout(noteSaveRef.current);
-      rest.skip();
-      clearResumeState();
-      const dayPlan = applyReplacements(isV2 ? snapshotDay(v2Snapshot) : plan?.days?.find((d) => d.key === dayKey), replaced);
-      setCompletion({
-        session_id: res.session_id,
-        summary: res.summary,
-        evaluation: res.evaluation,
-        records: res.new_records ?? [],
-        day_name: dayPlan?.name ?? 'Workout',
-        stats: summarizeSession(dayPlan, res.summary, sessionStartedAt ? Date.now() - sessionStartedAt : null),
-      });
-    } catch {
-      setFinishError('Abschließen fehlgeschlagen. Bitte erneut versuchen.');
+      showCompletion(outcome.result);
+    } catch (err) {
+      setFinishError(
+        err?.code === 'blocked'
+          ? 'Der Server hat eine Änderung abgelehnt. Oben erneut senden oder verwerfen, dann abschließen.'
+          : err?.status === 409
+            ? 'Diese Einheit wurde auf einem anderen Gerät verworfen.'
+            : 'Abschließen fehlgeschlagen. Bitte erneut versuchen.'
+      );
     } finally {
       setFinishPending(false);
     }
   }
+
+  function refreshAfterFinish() {
+    return Promise.all(
+      ['history', 'sessions-recent', 'sessions-range', 'sessions-recap', 'stats', 'progress-summary', 'progression-proposals', 'plan-schedule'].map(
+        (key) => queryClient.invalidateQueries({ queryKey: [key] })
+      )
+    );
+  }
+
+  function showCompletion(res) {
+    refreshAfterFinish();
+    clearTimeout(noteSaveRef.current);
+    rest.skip();
+    clearResumeState();
+    const dayPlan = applyReplacements(isV2 ? snapshotDay(v2Snapshot) : plan?.days?.find((d) => d.key === dayKey), replaced);
+    setCompletion({
+      session_id: res.session_id,
+      summary: res.summary,
+      evaluation: res.evaluation,
+      records: res.new_records ?? [],
+      day_name: dayPlan?.name ?? 'Workout',
+      stats: summarizeSession(dayPlan, res.summary, sessionStartedAt ? Date.now() - sessionStartedAt : null),
+    });
+  }
+
+  // Der offline eingereihte Abschluss ist beim Server: genau einmal zeigen.
+  // Hat ein anderer Tab ihn schon gemeldet (already_finished), nur aufräumen.
+  const queueFinishedRef = useRef(null);
+  queueFinishedRef.current = async (finished) => {
+    const own = finished.find((f) => f.sessionId === closedSessionId);
+    if (own && !own.result?.already_finished) {
+      showCompletion(own.result);
+      return;
+    }
+    await refreshAfterFinish();
+    if (!own) return;
+    setClosedSessionId(null);
+    setSessionId(null);
+    setSessionStartedAt(null);
+    setSlot(null);
+    setDayKey(null);
+  };
+  useEffect(() => {
+    const onFinished = (e) => queueFinishedRef.current(e.detail);
+    window.addEventListener(QUEUE_FINISHED_EVENT, onFinished);
+    return () => window.removeEventListener(QUEUE_FINISHED_EVENT, onFinished);
+  }, []);
 
   function addExtraSet(exercise) {
     setSetsByExercise((prev) => ({ ...prev, [exercise.id]: addRow(exercise, prev[exercise.id]) }));
@@ -924,6 +972,25 @@ export default function Heute() {
   const dayDoneAt = isV2 ? null : dayKey ? doneThisWeek.get(dayKey) : null;
   const showRestartGate = isV2 ? v2Slot?.status === 'done' && !sessionId : Boolean(dayDoneAt) && !sessionId;
 
+  if (closedSessionId && !completion) {
+    return (
+      <div className="wrap">
+        <PageHeader title="Heute" />
+        <Card>
+          <div role="status">
+            <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, lineHeight: 1.15, letterSpacing: '-0.02em' }}>
+              {day?.name ?? 'Workout'} gespeichert
+            </h2>
+            <p style={{ margin: '6px 0 0', fontSize: 14, lineHeight: 1.45, color: 'var(--muted)' }}>
+              Der Abschluss wartet auf eine Verbindung. Alle Sätze liegen auf diesem Gerät und werden automatisch
+              übertragen.
+            </p>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   const { main: mainExercises, cooldown: cooldownExercises } = (isV2 ? splitV2Phases : splitPhases)(day?.exercises ?? []);
   const bests = bestsByExerciseId(stats?.records);
   const deloadHint = deloadMessage(progression?.deload);
@@ -939,7 +1006,7 @@ export default function Heute() {
     nextOpenExercise,
   } = workoutProgress(mainExercises, cooldownExercises, setsByExercise);
 
-  const focusDisabled = showRestartGate || (!isOnline && !sessionId);
+  const focusDisabled = finishPending || showRestartGate || (!isOnline && !sessionId);
   const focusExercise = focusExerciseId ? mainExercises.find((ex) => ex.id === focusExerciseId) ?? null : null;
   const focusIndex = focusExercise ? mainExercises.findIndex((ex) => ex.id === focusExerciseId) : -1;
   const focusRows = focusExercise ? setsByExercise[focusExercise.id] ?? [] : [];
@@ -1466,7 +1533,7 @@ export default function Heute() {
                           <button
                             key={value ?? 'unknown'}
                             onClick={() => setRir(ex, value)}
-                            disabled={!sessionId}
+                            disabled={!sessionId || finishPending}
                             aria-pressed={active}
                             aria-label={value == null ? 'Reserve unbekannt' : `Reserve ${value} Wiederholungen`}
                             className="btn"
@@ -1567,7 +1634,7 @@ export default function Heute() {
                     <li key={ex.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <button
                         onClick={() => toggleSet(ex, 0)}
-                        disabled={showRestartGate || (!isOnline && !sessionId) || !rows.length}
+                        disabled={focusDisabled || !rows.length}
                         aria-pressed={done}
                         className="hx-row"
                         style={{
