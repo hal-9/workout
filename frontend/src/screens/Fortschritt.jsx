@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api.js';
 import { addDays, mondayStart, monthLabel, toSqlUtc } from '../lib/dates.js';
-import { buildWeekRecap, groupSessionsByWeek } from '../lib/weekRecap.js';
+import { buildSlotRecap, buildWeekRecap, groupSessionsByWeek } from '../lib/weekRecap.js';
+import { usePlanSchedule } from '../lib/usePlanSchedule.js';
 import {
   TREND_LABELS,
   formatProgressDelta,
@@ -159,12 +160,8 @@ export default function Fortschritt() {
     retry: false,
     enabled: !viewPartner,
   });
-  const { data: schedule } = useQuery({
-    queryKey: ['plan-schedule'],
-    queryFn: () => api.get('/plan/schedule'),
-    retry: false,
-    enabled: !viewPartner,
-  });
+  const { schedule } = usePlanSchedule({ enabled: !viewPartner });
+  const v2 = schedule?.active_schema_version === 2 ? schedule.active : null;
   const { data: progression } = useQuery({
     queryKey: ['progression-proposals'],
     queryFn: () => api.get('/progression/proposals'),
@@ -195,8 +192,10 @@ export default function Fortschritt() {
   const moreExercises = exercisesBeyondHighlights(highlights, exercises);
   const planSinceLabel = formatPlanSince(progress?.plan_since);
 
-  const weekRecap =
-    plan && recapRange
+  // v2 zählt Termine (wie Heute und Kalender), v1 erledigte Plantage.
+  const weekRecap = v2
+    ? buildSlotRecap(v2.slots, v2.today)
+    : plan && recapRange
       ? buildWeekRecap(plan, groupSessionsByWeek(recapRange.sessions, 5))
       : null;
 
@@ -363,8 +362,8 @@ export default function Fortschritt() {
 
       {!viewPartner && (
         <>
-          {schedule?.active_schema_version === 2 && schedule.active && (
-            <PlanV2Progress active={schedule.active} today={schedule.today} companionGoals={me?.companion_goals} />
+          {v2 && (
+            <PlanV2Progress active={v2} today={schedule.today} companionGoals={me?.companion_goals} />
           )}
           <ProgressSummary
             weekRecap={weekRecap}

@@ -15,6 +15,7 @@ import { exportRouter } from './routes/export.js';
 import { wrappedRouter } from './routes/wrapped.js';
 import { pushRouter } from './routes/push.js';
 import { measurementsRouter } from './routes/measurements.js';
+import { exerciseNotesRouter } from './routes/exerciseNotes.js';
 
 export function createApp(db) {
   const app = express();
@@ -45,6 +46,7 @@ export function createApp(db) {
   app.use('/api', wrappedRouter(db));
   app.use('/api', pushRouter(db));
   app.use('/api', measurementsRouter(db));
+  app.use('/api', exerciseNotesRouter(db));
 
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'not found' });

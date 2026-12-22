@@ -1,3 +1,4 @@
+import { addDays as shiftIso, mondayOf } from 'shared';
 import { addDays, mondayStart, parseUtc } from './dates.js';
 import { weekProgress } from './schedule.js';
 
@@ -38,6 +39,32 @@ export function buildWeekRecap(plan, weekSessionsList) {
   }
 
   return { weeks, averageDone, streak, total };
+}
+
+/**
+ * Wochenrückblick für v2 aus den Terminen selbst: gleiche Zählung wie der
+ * Kalender. Ganz pausierte Wochen haben kein Soll und unterbrechen keine Serie.
+ */
+export function buildSlotRecap(slots, today, weeksCount = 5) {
+  const thisMonday = mondayOf(today);
+  const weeks = [];
+  for (let ago = weeksCount - 1; ago >= 0; ago -= 1) {
+    const monday = shiftIso(thisMonday, -7 * ago);
+    const inWeek = slots.filter((s) => mondayOf(s.date) === monday);
+    if (!inWeek.length) continue;
+    const due = inWeek.filter((s) => s.status !== 'paused');
+    const done = due.filter((s) => s.status === 'done').length;
+    const weekStart = new Date(`${monday}T12:00:00`);
+    weeks.push({
+      weekStart,
+      weekLabel: `KW ${getIsoWeek(weekStart)}`,
+      done,
+      total: due.length,
+      paused: due.length === 0,
+      goalMet: weekGoalMet(done, due.length),
+    });
+  }
+  return { weeks };
 }
 
 export function groupSessionsByWeek(sessions, weeksCount = 4) {

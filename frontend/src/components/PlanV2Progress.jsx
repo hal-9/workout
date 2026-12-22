@@ -57,14 +57,6 @@ export default function PlanV2Progress({ active, today, companionGoals }) {
         {active.week && <p style={{ ...label, margin: '2px 0 4px' }}>{active.name}</p>}
 
         <div className="px-rows">
-          {active.week && (
-            <div style={row}>
-              <span style={label}>Termine diese Woche</span>
-              <span style={value}>
-                {active.done_this_week}/{active.planned_this_week}
-              </span>
-            </div>
-          )}
           <div style={row}>
             <span style={label}>Als Nächstes</span>
             <span style={value}>{nextLabel(active)}</span>

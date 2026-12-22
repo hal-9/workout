@@ -50,13 +50,13 @@ function Consistency({ weekRecap }) {
     return <p style={muted}>Mit einem Plan siehst du hier deine Trainingstage pro Woche.</p>;
   }
   const current = weeks[weeks.length - 1];
-  const full = weeks.slice(0, -1);
+  const full = weeks.slice(0, -1).filter((w) => !w.paused);
   const met = full.filter((w) => w.total > 0 && w.done >= w.total).length;
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <p style={lead}>
-          {current.done} von {current.total} Trainingstagen diese Woche
+          {current.paused ? 'Diese Woche: Pausiert' : `${current.done} von ${current.total} Trainingstagen diese Woche`}
         </p>
         <WeekStrip weeks={weeks} />
       </div>

@@ -19,6 +19,7 @@ import {
   startV2Session,
 } from '../planV2Sessions.js';
 import { todayLocal } from '../planSchedule.js';
+import { applyBudgetTo, applySchema, budgetSchema, fitStart, previewBudget, previewSchema } from '../sessionBudget.js';
 
 function setLogsForSession(db, sessionId) {
   return db
@@ -284,7 +285,7 @@ export function sessionsRouter(db) {
 
     const rows = db
       .prepare(
-        `SELECT id, plan_id, day_key, started_at, finished_at
+        `SELECT id, plan_id, day_key, started_at, finished_at, scheduled_date, mode
          FROM sessions
          WHERE user_id = ? AND status = 'finished'
            AND finished_at >= ? AND finished_at < ?
@@ -303,6 +304,8 @@ export function sessionsRouter(db) {
         day_name: dayName(r.plan_id, r.day_key),
         started_at: r.started_at,
         finished_at: r.finished_at,
+        scheduled_date: r.scheduled_date ?? null,
+        mode: r.mode ?? null,
         exercises: (logged.get(r.id) ?? []).map((log) => ({
           ...exerciseDef(r.plan_id, log.exercise_id),
           sets: log.sets,
@@ -358,11 +361,30 @@ export function sessionsRouter(db) {
         if (!slot) return res.status(409).json({ error: 'no open slot for day_key' });
         body = { plan_id: active.id, scheduled_date: slot.date, day_key };
       }
-      const parsed = startSchema.safeParse(body);
+      const { budget = null, ...start } = body;
+      const parsed = startSchema.safeParse(start);
+      const parsedBudget = budgetSchema.safeParse(budget);
+      if (!parsedBudget.success) {
+        return res.status(422).json({ error: 'validation failed', details: parsedBudget.error.issues });
+      }
       if (!parsed.success) {
         return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
       }
-      const result = startV2Session(db, req.user.id, parsed.data, existingFor);
+      let input = parsed.data;
+      let adaptations = null;
+      if (budget != null) {
+        // Der Server rechnet die Kürzung selbst; die Vorschau galt für genau diese Revision.
+        const { client_request_id: _id, ...slot } = input;
+        const fit = fitStart(db, req.user.id, { ...slot, budget });
+        if (fit.status === 200) {
+          if (active && input.plan_id !== active.id) {
+            return res.status(409).json({ error: 'plan changed', preview: fit.body });
+          }
+          input = { ...input, mode: fit.mode };
+          adaptations = fit.adaptation ? { budget: fit.adaptation } : null;
+        }
+      }
+      const result = startV2Session(db, req.user.id, input, existingFor, adaptations);
       return res.status(result.status).json(result.body);
     }
 
@@ -405,6 +427,27 @@ export function sessionsRouter(db) {
     })();
 
     res.status(201).json({ session_id: sessionId, resumed: false, set_logs: [], rpe: [], note: null });
+  });
+
+  // Vorschau eines Zeitbudgets für Start oder Rest — ohne Schreibwirkung.
+  router.post('/sessions/preview', (req, res) => {
+    const parsed = previewSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
+    }
+    const result = previewBudget(db, req.user.id, parsed.data);
+    res.status(result.status).json(result.body);
+  });
+
+  router.post('/sessions/:id/budget', (req, res) => {
+    const session = activeSession(db, req, res);
+    if (!session) return;
+    const parsed = applySchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
+    }
+    const result = applyBudgetTo(db, session, parsed.data);
+    res.status(result.status).json(result.body);
   });
 
   router.post('/sessions/:id/sets', (req, res) => {

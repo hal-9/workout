@@ -11,7 +11,6 @@ import { summarizeSession } from '../lib/completion.js';
 import { deloadMessage } from '../lib/progressionView.js';
 import ExerciseDetailSheet from '../components/ExerciseDetailSheet.jsx';
 import MuscleModal from '../components/MuscleModal.jsx';
-import { formatDuration } from 'shared/duration';
 import { WEEKDAYS, WEEKDAY_LABELS, doneInWeek, projectWeek, weekProgress, todayWeekday } from '../lib/schedule.js';
 import { estimateWorkoutSeconds, formatEstimate } from '../lib/workoutEstimate.js';
 import { cacheGet, cacheSet, isOfflineError } from '../lib/offlineCache.js';
@@ -47,16 +46,20 @@ import Card from '../components/ui/Card.jsx';
 import Icon from '../components/ui/Icon.jsx';
 import '../styles/heute.css';
 import LoadingScreen from '../components/ui/LoadingScreen.jsx';
+import { usePlanSchedule } from '../lib/usePlanSchedule.js';
+import { useOnline } from '../lib/useOnline.js';
 import { useRestTimer } from '../lib/useRestTimer.js';
 import { resolveSession } from 'shared';
-import { RIR_VALUES, pickSlot, restAfter, rirLabel, snapshotDay, splitV2Phases, v2RowPayload } from '../lib/planV2Today.js';
+import { formatDay, formatMinutes, pickSlot, restAfter, snapshotDay, splitV2Phases, v2RowPayload } from '../lib/planV2Today.js';
 import IntervalCard from '../components/IntervalCard.jsx';
+import CooldownList from '../components/heute/CooldownList.jsx';
+import EffortPicker from '../components/heute/EffortPicker.jsx';
+import PendingPlanCard from '../components/heute/PendingPlanCard.jsx';
+import SessionNote from '../components/heute/SessionNote.jsx';
+import SlotDialog from '../components/heute/SlotDialog.jsx';
+import V2Options from '../components/heute/V2Options.jsx';
 
-const V2_MODE_LABELS = { normal: 'Normal', light: 'Leicht', short: 'Kurz' };
 const newEventId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-const formatMinutes = (m) => (Array.isArray(m) ? `${m[0]}–${m[1]} min` : m ? `~${m} min` : null);
-const formatDay = (iso) =>
-  new Date(`${iso}T12:00:00Z`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 
 // Vorgabe fürs Workout aus /history: `targets` (letztes Mal, ggf. mit
 // übernommenem Plan-Schritt), ältere Server liefern nur `prefill`.
@@ -64,24 +67,8 @@ function targetSetsFor(historyRes, exerciseId) {
   return historyRes?.targets?.[exerciseId] ?? historyRes?.prefill?.[exerciseId];
 }
 
-const RPE_VALUES = [6, 7, 8, 9, 10];
-
 // Winzige Punkte brauchen einen kleineren Schatten als --shadow-raised.
 const DOT_RAISED = '-1px -1px 2px var(--neu-hi), 1px 1px 2px var(--neu-lo)';
-const RAISED_SM = 'var(--shadow-raised)';
-const ROUND_ICON_BTN = {
-  flexShrink: 0,
-  width: 44,
-  height: 44,
-  borderRadius: '50%',
-  border: 'none',
-  background: 'var(--bg)',
-  color: 'var(--muted)',
-  display: 'grid',
-  placeItems: 'center',
-  cursor: 'pointer',
-};
-
 const WEEKDAY_NAMES = {
   mon: 'Montag',
   tue: 'Dienstag',
@@ -126,11 +113,7 @@ export default function Heute() {
   const recent = recentQuery.data ?? cachedRecent;
   // v2: Termine, Woche und Nutzerstand (Laufstufe, Varianten) kommen vom Server.
   const isV2 = plan?.schema_version === 2;
-  const scheduleQuery = useQuery({ queryKey: ['plan-schedule'], queryFn: () => api.get('/plan/schedule'), retry: false });
-  useEffect(() => {
-    if (scheduleQuery.data) cacheSet('plan-schedule', scheduleQuery.data);
-  }, [scheduleQuery.data]);
-  const schedule = scheduleQuery.data ?? (isOfflineError(scheduleQuery.error) ? cacheGet('plan-schedule') : null);
+  const { schedule } = usePlanSchedule();
   const v2View = isV2 ? schedule?.active ?? null : null;
   const planLoading = planQuery.isLoading && !cachedPlan;
   const planError = planQuery.isError && !cachedPlan;
@@ -176,22 +159,7 @@ export default function Heute() {
   const [setsByExercise, setSetsByExercise] = useState({});
   const [historyRes, setHistoryRes] = useState(null);
   const [sessionStartedAt, setSessionStartedAt] = useState(null);
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-
-  useEffect(() => {
-    function goOnline() {
-      setIsOnline(true);
-    }
-    function goOffline() {
-      setIsOnline(false);
-    }
-    window.addEventListener('online', goOnline);
-    window.addEventListener('offline', goOffline);
-    return () => {
-      window.removeEventListener('online', goOnline);
-      window.removeEventListener('offline', goOffline);
-    };
-  }, []);
+  const isOnline = useOnline();
   const rest = useRestTimer();
   const [focusExerciseId, setFocusExerciseId] = useState(null);
   const resumeAppliedRef = useRef(false);
@@ -803,7 +771,7 @@ export default function Heute() {
 
   function refreshAfterFinish() {
     return Promise.all(
-      ['history', 'sessions-recent', 'sessions-range', 'sessions-recap', 'stats', 'progress-summary', 'progression-proposals', 'plan-schedule'].map(
+      ['history', 'sessions-recent', 'sessions-range', 'sessions-recap', 'stats', 'progress-summary', 'progression-proposals', 'plan-schedule', 'plan-slots'].map(
         (key) => queryClient.invalidateQueries({ queryKey: [key] })
       )
     );
@@ -1518,86 +1486,14 @@ export default function Heute() {
                       kg
                     </label>
                   )}
-                  {isV2 && allLogged && ex.rir_target && (
-                    <div
-                      role="group"
-                      aria-label={`Reserve (RIR) für ${ex.name}`}
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 8px 14px 36px', flexWrap: 'wrap' }}
-                    >
-                      <span style={{ fontSize: 13, color: 'var(--muted)', marginRight: 4, width: '100%' }}>
-                        Wdh. im Tank? {rirLabel(ex.rir_target)}
-                      </span>
-                      {[...RIR_VALUES, null].map((value) => {
-                        const active = ex.id in rirByExercise && rirByExercise[ex.id] === value;
-                        return (
-                          <button
-                            key={value ?? 'unknown'}
-                            onClick={() => setRir(ex, value)}
-                            disabled={!sessionId || finishPending}
-                            aria-pressed={active}
-                            aria-label={value == null ? 'Reserve unbekannt' : `Reserve ${value} Wiederholungen`}
-                            className="btn"
-                            style={{
-                              flex: '1 1 0',
-                              minWidth: 0,
-                              maxWidth: 44,
-                              aspectRatio: '1',
-                              padding: 0,
-                              borderRadius: '50%',
-                              border: 'none',
-                              background: active ? 'var(--primary)' : 'var(--bg)',
-                              boxShadow: RAISED_SM,
-                              color: active ? 'var(--on-primary)' : 'var(--text)',
-                              fontSize: 14,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {value ?? '?'}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {!isV2 && allLogged && (
-                    <div
-                      role="group"
-                      aria-label={`Anstrengung für ${ex.name}`}
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 8px 14px 36px' }}
-                    >
-                      <span style={{ fontSize: 13, color: 'var(--muted)', marginRight: 4 }}>Anstrengung</span>
-                      {RPE_VALUES.map((value) => {
-                        const active = rpeByExercise[ex.id] === value;
-                        return (
-                          <button
-                            key={value}
-                            onClick={() => toggleRpe(ex, value)}
-                            disabled={!isOnline && !sessionId}
-                            aria-pressed={active}
-                            aria-label={`Anstrengung ${value} von 10`}
-                            className="btn"
-                            style={{
-                              // Eine Zeile: Kreise schrumpfen mit, statt umzubrechen.
-                              flex: '1 1 0',
-                              minWidth: 0,
-                              maxWidth: 44,
-                              aspectRatio: '1',
-                              padding: 0,
-                              borderRadius: '50%',
-                              border: 'none',
-                              background: active ? 'var(--primary)' : 'var(--bg)',
-                              boxShadow: RAISED_SM,
-                              color: active ? 'var(--on-primary)' : 'var(--text)',
-                              fontSize: 14,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {value}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  {allLogged && (isV2 ? ex.rir_target : true) && (
+                    <EffortPicker
+                      exercise={ex}
+                      kind={isV2 ? 'rir' : 'rpe'}
+                      value={isV2 ? rirByExercise[ex.id] : rpeByExercise[ex.id]}
+                      disabled={finishPending || (isV2 ? !sessionId : !isOnline && !sessionId)}
+                      onPick={(value) => (isV2 ? setRir(ex, value) : toggleRpe(ex, value))}
+                    />
                   )}
                 </li>
               );
@@ -1605,149 +1501,19 @@ export default function Heute() {
           </ol>
 
           {cooldownExercises.length > 0 && (
-            <section
-              aria-label="Cooldown"
-              style={{
-                marginTop: 28,
-                marginBottom: 12,
-                opacity: mainDone ? 1 : 0.55,
-                transition: 'opacity 240ms ease',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, padding: '0 8px' }}>
-                <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Cooldown</h3>
-                <span style={{ fontSize: 13, color: 'var(--muted)' }}>
-                  {cooldownDone} von {cooldownExercises.length}
-                </span>
-              </div>
-              <p style={{ margin: '2px 0 0', padding: '0 8px', fontSize: 13, color: 'var(--muted)' }}>
-                {mainDone ? 'Ein Tap pro Dehnung.' : 'Nach dem Hauptteil dran.'}
-              </p>
-
-              {/* Name bekommt die volle Breite; Dauer und Hinweis darunter, Steuerung kompakt rechts. */}
-              <ul className="hx-tray" style={{ marginTop: 12 }}>
-                {cooldownExercises.map((ex) => {
-                  const rows = setsByExercise[ex.id] || [];
-                  const done = rows.some((r) => r.logged);
-                  const meta = [formatDuration(ex.target_seconds), ex.cue].filter(Boolean).join(' · ');
-                  return (
-                    <li key={ex.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button
-                        onClick={() => toggleSet(ex, 0)}
-                        disabled={focusDisabled || !rows.length}
-                        aria-pressed={done}
-                        className="hx-row"
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: 10,
-                          textAlign: 'left',
-                          background: 'none',
-                          border: 'none',
-                          borderRadius: 16,
-                          padding: '12px 4px 12px 8px',
-                          minHeight: 44,
-                          cursor: 'pointer',
-                          color: 'var(--text)',
-                        }}
-                      >
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            width: 22,
-                            height: 22,
-                            borderRadius: '50%',
-                            display: 'grid',
-                            placeItems: 'center',
-                            flexShrink: 0,
-                            background: done ? 'var(--primary)' : 'var(--bg)',
-                            boxShadow: done ? 'none' : 'var(--shadow-raised)',
-                            color: 'var(--on-primary)',
-                          }}
-                        >
-                          {done && <Icon name="check" size={13} style={{ strokeWidth: 2.6 }} />}
-                        </span>
-                        <span style={{ minWidth: 0 }}>
-                          <span style={{ display: 'block', fontSize: 15, fontWeight: 500, lineHeight: 1.35 }}>{ex.name}</span>
-                          {meta && (
-                            <span style={{ display: 'block', marginTop: 2, fontSize: 13, lineHeight: 1.4, color: 'var(--muted)' }}>
-                              {meta}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                      <button
-                        onClick={() => setDetailExercise(ex)}
-                        aria-label={`Details zu ${ex.name}`}
-                        className="btn btn-secondary"
-                        style={ROUND_ICON_BTN}
-                      >
-                        <Icon name="info" size={18} />
-                      </button>
-                      <button
-                        onClick={() => rest.start(ex.target_seconds ?? 30)}
-                        aria-label={`Halte-Timer für ${ex.name}`}
-                        className="btn btn-secondary"
-                        style={ROUND_ICON_BTN}
-                      >
-                        <Icon name="timer" size={18} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-
-          {noteOpen ? (
-            <textarea
-              value={note}
-              onChange={(e) => updateNote(e.target.value)}
-              rows={2}
-              maxLength={1000}
-              placeholder="Notiz zur Session (optional) — z. B. Schlaf, Schmerzen, Tagesform"
-              className="neu-raised"
-              style={{
-                display: 'block',
-                width: '100%',
-                border: 'none',
-                color: 'var(--text)',
-                borderRadius: 16,
-                padding: '12px 14px',
-                fontSize: 15,
-                resize: 'vertical',
-                marginTop: 20,
-                marginBottom: 12,
-              }}
+            <CooldownList
+              exercises={cooldownExercises}
+              setsByExercise={setsByExercise}
+              doneCount={cooldownDone}
+              ready={mainDone}
+              disabled={focusDisabled}
+              onToggle={(ex) => toggleSet(ex, 0)}
+              onDetail={setDetailExercise}
+              onTimer={(ex) => rest.start(ex.target_seconds ?? 30)}
             />
-          ) : (
-            <button
-              onClick={() => setNoteOpen(true)}
-              className="hx-row"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                width: '100%',
-                background: 'none',
-                border: 'none',
-                color: 'var(--muted)',
-                borderRadius: 12,
-                padding: '0 8px',
-                minHeight: 44,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: 'pointer',
-                marginTop: 16,
-                marginBottom: 8,
-              }}
-            >
-              <Icon name="plus" size={16} />
-              Notiz zur Session
-            </button>
           )}
+
+          <SessionNote open={noteOpen} onOpen={() => setNoteOpen(true)} value={note} onChange={updateNote} />
 
           {sessionId && (
             <Button variant="secondary" onClick={finishWorkout} disabled={finishPending} fullWidth style={{ margin: '6px 0 8px' }}>
@@ -1832,56 +1598,19 @@ export default function Heute() {
         <RestTimerBar timerState={rest.state} onSkip={rest.skip} onChange={rest.set} />
       )}
 
-      <Dialog open={switcherOpen && isV2} onClose={() => setSwitcherOpen(false)} title="Termin wählen">
-        <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
-          Vorziehen oder nachholen innerhalb dieser Woche. Der Kalender bleibt, wie er ist.
-        </p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {(v2View?.week_slots ?? []).map((s) => {
-            const selected = slot?.date === s.date && slot?.day_key === s.day_key;
-            const blocked = (Boolean(sessionId) && !selected) || (!isOnline && !selected);
-            return (
-              <button
-                key={`${s.date}-${s.day_key}`}
-                onClick={() => {
-                  setSlot({ date: s.date, day_key: s.day_key });
-                  setDayKey(s.day_key);
-                  setFocusExerciseId(null);
-                  setSwitcherOpen(false);
-                }}
-                disabled={blocked}
-                aria-current={selected ? 'true' : undefined}
-                className="btn"
-                style={{
-                  textAlign: 'left',
-                  background: 'var(--bg)',
-                  border: 'none',
-                  boxShadow: selected ? 'var(--shadow-selected)' : RAISED_SM,
-                  borderRadius: 16,
-                  padding: '12px 14px',
-                  minHeight: 44,
-                  opacity: blocked ? 0.5 : 1,
-                  color: 'var(--text)',
-                  cursor: blocked ? 'not-allowed' : 'pointer',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {s.status === 'done' && <Icon name="check" size={16} style={{ color: 'var(--primary)', strokeWidth: 2.4 }} />}
-                  <span style={{ fontWeight: 600, fontSize: 15, color: selected ? 'var(--primary)' : 'var(--text)' }}>{s.name}</span>
-                  <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--muted)', whiteSpace: 'nowrap' }}>{formatDay(s.date)}</span>
-                </div>
-                <div style={{ marginTop: 4, fontSize: 13, color: 'var(--muted)' }}>
-                  {s.status === 'done'
-                    ? `Erledigt${s.mode && s.mode !== 'normal' ? ` (${V2_MODE_LABELS[s.mode].toLowerCase()})` : ''}`
-                    : s.status === 'active'
-                      ? 'Läuft'
-                      : [s.focus, formatMinutes(s.minutes)].filter(Boolean).join(' · ')}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </Dialog>
+      <SlotDialog
+        open={switcherOpen && isV2}
+        onClose={() => setSwitcherOpen(false)}
+        slots={v2View?.week_slots ?? []}
+        selected={slot}
+        locked={Boolean(sessionId) || !isOnline}
+        onPick={(s) => {
+          setSlot({ date: s.date, day_key: s.day_key });
+          setDayKey(s.day_key);
+          setFocusExerciseId(null);
+          setSwitcherOpen(false);
+        }}
+      />
 
       <Dialog open={switcherOpen && !isV2} onClose={() => setSwitcherOpen(false)} title="Workout wechseln">
         <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>
@@ -1905,7 +1634,7 @@ export default function Heute() {
                   background: 'var(--bg)',
                   border: 'none',
                   // Alle erhaben, gewählt mit Primär-Ring.
-                  boxShadow: selected ? 'var(--shadow-selected)' : RAISED_SM,
+                  boxShadow: selected ? 'var(--shadow-selected)' : 'var(--shadow-raised)',
                   borderRadius: 16,
                   padding: '12px 14px',
                   minHeight: 44,
@@ -2015,87 +1744,6 @@ export default function Heute() {
           />
         </Suspense>
       )}
-    </div>
-  );
-}
-
-// Vorgemerkter Plan: alter Plan läuft bis zum Start weiter, kein Training vorab.
-function PendingPlanCard({ pending }) {
-  return (
-    <Card style={{ marginBottom: 12 }}>
-      <div style={{ fontWeight: 600, fontSize: 16 }}>{pending.name}</div>
-      <div style={{ marginTop: 4, fontSize: 14, color: 'var(--muted)' }}>
-        Startet am {formatDay(pending.start_date)}
-        {pending.days_until_start > 0 ? ` (in ${pending.days_until_start} ${pending.days_until_start === 1 ? 'Tag' : 'Tagen'})` : ''}.
-      </div>
-    </Card>
-  );
-}
-
-const CHIP = (active) => ({
-  minHeight: 40,
-  padding: '0 14px',
-  borderRadius: 999,
-  border: 'none',
-  background: active ? 'var(--primary)' : 'var(--bg)',
-  color: active ? 'var(--on-primary)' : 'var(--text)',
-  boxShadow: active ? 'none' : 'var(--shadow-raised)',
-  fontSize: 14,
-  fontWeight: 600,
-  cursor: 'pointer',
-});
-
-// Modus und geplante Varianten — nur vor dem ersten Satz änderbar, nie Auto-Start.
-function V2Options({ mode, locked, offline, exercises, plan, onChange }) {
-  const withAlternative = exercises.filter((e) => e.planned_alternative);
-  if (locked) {
-    return mode === 'normal' ? null : (
-      <div style={{ marginTop: 10, fontSize: 14, color: 'var(--muted)' }}>Modus: {V2_MODE_LABELS[mode]}</div>
-    );
-  }
-  const chosen = withAlternative.filter((e) => e.variant_of).map((e) => e.slot_id);
-  return (
-    <div style={{ marginTop: 14 }}>
-      <div role="group" aria-label="Modus" style={{ display: 'flex', gap: 8 }}>
-        {Object.entries(V2_MODE_LABELS).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={mode === key}
-            disabled={offline}
-            onClick={() => mode !== key && onChange({ mode: key })}
-            style={CHIP(mode === key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {mode === 'light' && (
-        <div style={{ marginTop: 6, fontSize: 13, color: 'var(--muted)' }}>−1 Satz, RIR 3–4, ohne harte Intervalle. Zählt als Termin.</div>
-      )}
-      {mode === 'short' && (
-        <div style={{ marginTop: 6, fontSize: 13, color: 'var(--muted)' }}>Kurzprogramm, 15–20 min. Zählt als Termin.</div>
-      )}
-      {mode !== 'short' &&
-        withAlternative.map((e) => {
-          const alt = plan.alternatives?.find((a) => a.id === e.planned_alternative);
-          const original = plan.days.flatMap((d) => d.exercises).find((x) => x.id === e.slot_id);
-          const on = Boolean(e.variant_of);
-          return (
-            <button
-              key={e.slot_id}
-              type="button"
-              aria-pressed={on}
-              disabled={offline}
-              onClick={() =>
-                onChange({ alternatives: on ? chosen.filter((id) => id !== e.slot_id) : [...chosen, e.slot_id] })
-              }
-              style={{ ...CHIP(on), marginTop: 10, fontWeight: 500 }}
-            >
-              {on ? `${e.name} statt ${original?.name ?? 'Original'}` : `Alternative: ${alt?.name ?? e.planned_alternative}`}
-            </button>
-          );
-        })}
     </div>
   );
 }

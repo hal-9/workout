@@ -22,7 +22,8 @@
     "./warmupCalc": "./warmupCalc.js",
     "./library": "./library.js",
     "./bandAssist": "./bandAssist.js",
-    "./exercises.json": "./exercises.json"
+    "./exercises.json": "./exercises.json",
+    "./sessionFit": "./sessionFit.js"
   },
   "dependencies": {
     "zod": "^3.23.8"

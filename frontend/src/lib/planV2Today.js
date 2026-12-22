@@ -108,3 +108,8 @@ export function snapshotDay(snapshot) {
   if (!snapshot) return null;
   return { key: snapshot.day_key, name: snapshot.day.name, focus: snapshot.day.focus, exercises: snapshot.exercises };
 }
+
+export const V2_MODE_LABELS = { normal: 'Normal', light: 'Leicht', short: 'Kurz' };
+export const formatMinutes = (m) => (Array.isArray(m) ? `${m[0]}–${m[1]} min` : m ? `~${m} min` : null);
+export const formatDay = (iso) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
