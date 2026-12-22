@@ -5,7 +5,9 @@ import { activePlan } from '../sessionExercises.js';
 function getActivePlan(db, userId) {
   const active = activePlan(db, userId);
   if (!active) return null;
-  const { plan, ...fields } = active;
+  const { plan, schedule: _schedule, ...fields } = active;
+  // v2 wird als reiner Plan exportiert (wieder importierbar), v1 unverändert.
+  if (plan.schema_version === 2) return plan;
   return { ...fields, ...plan };
 }
 
@@ -19,7 +21,8 @@ export function exportRouter(db) {
 
     const sessions = db
       .prepare(
-        `SELECT s.id, s.day_key, s.started_at, s.finished_at, s.note, s.status
+        `SELECT s.id, s.day_key, s.started_at, s.finished_at, s.note, s.status,
+                s.scheduled_date, s.training_week, s.mode
          FROM sessions s WHERE s.user_id = ? AND s.status = 'finished'
          ORDER BY s.finished_at ASC`
       )
@@ -28,7 +31,8 @@ export function exportRouter(db) {
     const setLogs = db
       .prepare(
         `SELECT sl.session_id, sl.exercise_id, sl.set_number, sl.reps, sl.weight_kg,
-                sl.duration_s, sl.set_type, sl.superset_group, sl.band_count, sl.band_kg
+                sl.duration_s, sl.set_type, sl.superset_group, sl.band_count, sl.band_kg,
+                sl.load_kg, sl.band_label, sl.distance_m
          FROM set_logs sl
          JOIN sessions s ON s.id = sl.session_id
          WHERE s.user_id = ? AND s.status = 'finished'`
@@ -48,6 +52,11 @@ export function exportRouter(db) {
       )
       .all(userId);
 
+    const measurements = db
+      .prepare('SELECT * FROM measurements WHERE user_id = ? ORDER BY local_date ASC')
+      .all(userId)
+      .map(({ user_id: _u, ...m }) => m);
+
     res.json({
       exported_at: new Date().toISOString(),
       plan,
@@ -55,6 +64,7 @@ export function exportRouter(db) {
       set_logs: setLogs,
       exercise_rpe: rpeRows,
       max_tests: maxTests,
+      measurements,
     });
   });
 

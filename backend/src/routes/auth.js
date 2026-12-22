@@ -31,10 +31,24 @@ const progressLayoutSchema = z.object({
   hidden: z.array(z.string().min(1).max(40)).max(50),
 });
 
+// Begleitziele (Schritte je Woche) sind keine Trainingstermine. weekly[i] gilt
+// für Planwoche i+1, danach der Bereich after.
+const companionGoalsSchema = z
+  .object({
+    steps: z
+      .object({
+        weekly: z.array(z.number().int().min(1000).max(40000)).max(52),
+        after: z.tuple([z.number().int().min(1000).max(40000), z.number().int().min(1000).max(40000)]).nullable(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
 function publicUser(db, userId) {
   const row = db
     .prepare(
-      'SELECT id, name, email, onboarded_at, theme_mode, theme_palette, progress_layout_json FROM users WHERE id = ?'
+      'SELECT id, name, email, onboarded_at, theme_mode, theme_palette, progress_layout_json, companion_goals_json FROM users WHERE id = ?'
     )
     .get(userId);
   return {
@@ -45,6 +59,7 @@ function publicUser(db, userId) {
     // null = noch nie etwas gewaehlt; das Frontend behaelt dann seine lokale Auswahl.
     theme: { mode: row.theme_mode, palette: row.theme_palette },
     progress_layout: row.progress_layout_json ? JSON.parse(row.progress_layout_json) : null,
+    companion_goals: row.companion_goals_json ? JSON.parse(row.companion_goals_json) : null,
   };
 }
 
@@ -132,6 +147,18 @@ export function authRouter(db) {
 
     db.prepare('UPDATE users SET progress_layout_json = ? WHERE id = ?').run(
       JSON.stringify(parsed.data),
+      req.user.id
+    );
+    res.json(publicUser(db, req.user.id));
+  });
+
+  router.put('/me/companion-goals', requireAuth(db), (req, res) => {
+    const parsed = companionGoalsSchema.nullable().safeParse(req.body?.goals ?? null);
+    if (!parsed.success) {
+      return res.status(422).json({ error: 'validation failed', details: parsed.error.issues });
+    }
+    db.prepare('UPDATE users SET companion_goals_json = ? WHERE id = ?').run(
+      parsed.data ? JSON.stringify(parsed.data) : null,
       req.user.id
     );
     res.json(publicUser(db, req.user.id));

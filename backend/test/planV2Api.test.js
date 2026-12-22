@@ -438,4 +438,31 @@ describe('Plan v2 über die API', () => {
       expect((await get(`/api/sessions/${oldSession.body.session_id}/summary`)).status).toBe(200);
     });
   });
+  describe('Messprotokoll, Begleitziele, Export', () => {
+    it('Messung je lokalem Datum: 0 ≠ null, Teil-Update, leerer Tag verschwindet, nutzergetrennt', async () => {
+      const put = (date, body) => request(app).put(`/api/measurements/${date}`).set('Cookie', cookie).send(body);
+      expect((await put('2027-01-24', { pullups: 0, waist_cm: 88.5 })).body.measurement).toMatchObject({ pullups: 0, waist_cm: 88.5, pushups: null });
+      expect((await put('2027-01-24', { steps: 9000 })).body.measurement).toMatchObject({ pullups: 0, steps: 9000 });
+      expect((await put('2027-01-24', { recovery: 11 })).status).toBe(422);
+      expect((await put('2027-01-24', { blutdruck: 120 })).status).toBe(422);
+      const other = await login(app, 'partnerin@example.com', 'password2');
+      expect((await request(app).get('/api/measurements').set('Cookie', other)).body.measurements).toEqual([]);
+      await put('2027-01-24', { pullups: null, waist_cm: null, steps: null });
+      expect((await get('/api/measurements')).body.measurements).toEqual([]);
+    });
+
+    it('Schritt-Begleitziele im Profil, ohne Trainingstermine', async () => {
+      const goals = { steps: { weekly: [6500, 6500, 7000, 7000, 7500, 7500, 8000, 8000], after: [8000, 10000] } };
+      const res = await request(app).put('/api/me/companion-goals').set('Cookie', cookie).send({ goals });
+      expect(res.body.companion_goals).toEqual(goals);
+      expect((await request(app).put('/api/me/companion-goals').set('Cookie', cookie).send({ goals: { steps: { weekly: [10] , after: null } } })).status).toBe(422);
+    });
+
+    it('Gesamtexport enthält v2-Plan ohne Laufzeitfelder', async () => {
+      await importAndStart();
+      const res = await get('/api/export');
+      expect(res.body.plan).toEqual(JSON.parse(fixtureText));
+      expect(res.body.measurements).toEqual([]);
+    });
+  });
 });
