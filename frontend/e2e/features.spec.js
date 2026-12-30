@@ -188,3 +188,23 @@ test('P5.3: Reise wählt Alternative vor, Löschen stellt den Plan wieder her; l
   await page.getByRole('button', { name: /Jahresrückblick 2026/ }).click();
   await expect(page.getByText(/Noch keine Workouts/)).toBeVisible();
 });
+
+test('Heute zeigt Planfortschritt und Gewicht seit Planstart', async ({ page }) => {
+  await withFoundation(page, '2027-01-05T10:00:00Z');
+  for (const [date, weight_kg] of [['2026-12-27', 100], ['2027-01-04', 99.2]]) {
+    const res = await page.request.put(`/api/measurements/${date}`, { data: { weight_kg } });
+    expect(res.ok()).toBeTruthy();
+  }
+  await page.goto('/');
+  await expect(page.getByRole('progressbar', { name: 'Fortschritt im Plan' })).toHaveAttribute('aria-valuetext', '0 von 48 Workouts erledigt');
+  await expect(page.getByText('99,2 kg')).toBeVisible();
+  await expect(page.getByText('−0,8 kg seit')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Gewicht eintragen' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Messwerte eintragen' });
+  await dialog.getByLabel(/^Gewicht/).fill('98,5');
+  await dialog.getByRole('button', { name: 'Speichern' }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('−1,5 kg seit')).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/journey.png` });
+});

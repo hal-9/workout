@@ -44,6 +44,7 @@ import { noteFor, useExerciseNotes } from '../lib/exerciseNotes.js';
 import { budgetDay, formatDay, formatMinutes, formatSpan, splitV2Phases } from '../lib/planV2Today.js';
 import CooldownList from '../components/heute/CooldownList.jsx';
 import PendingPlanCard from '../components/heute/PendingPlanCard.jsx';
+import PlanJourneyCard from '../components/heute/PlanJourneyCard.jsx';
 import SessionNote from '../components/heute/SessionNote.jsx';
 import BudgetDialog from '../components/heute/BudgetDialog.jsx';
 import SlotDialog from '../components/heute/SlotDialog.jsx';
@@ -427,6 +428,7 @@ export default function Heute() {
       />
 
       {!isV2 && !sessionId && schedule?.pending && <PendingPlanCard pending={schedule.pending} />}
+      {isV2 && !sessionId && v2View?.status === 'running' && <PlanJourneyCard active={v2View} />}
       {isV2 && v2View && v2View.status !== 'running' && (
         <Card style={{ marginBottom: 12 }}>
           <div style={{ fontWeight: 700, fontSize: 22, lineHeight: 1.15, letterSpacing: '-0.02em' }}>
